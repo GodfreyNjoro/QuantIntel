@@ -80,3 +80,22 @@ def test_checkpoint_rolls_back_on_bad_insert(dsn):
         store.save("USD/CAD", Batch([Candle(START,-1,2,.5,1)]), "historical",
                    {}, (START,end,START,end))
     assert store.checkpoint("USD/CAD", START, end) == START
+
+
+def test_phase7_import_source_isolation_idempotence_and_rollback(dsn):
+    from quantintel.phase7 import audit, save_month
+
+    initial = [Candle(START + i*STEP, 1.4, 1.42, 1.39, 1.41) for i in range(3)]
+    PostgresStore(dsn).save("USD/CAD", Batch(initial), "live", {})
+    save_month(dsn, "USD/CAD", initial)
+    save_month(dsn, "USD/CAD", initial)
+    conflict = Candle(START, 1.4, 1.42, 1.39, 1.40)
+    extra = Candle(START + 3*STEP, 1.4, 1.42, 1.39, 1.41)
+    with pytest.raises(ValueError, match="conflict"):
+        save_month(dsn, "USD/CAD", [conflict, extra])
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT source,count(*) FROM candles GROUP BY source ORDER BY source").fetchall() == [
+            ("dukascopy", 4), ("twelvedata", 4)]
+    result = audit(dsn, ["USD/CAD"], START, START + 4*STEP)["pairs"][0]
+    assert result["feed_comparison"]["matched_candle_opens"] == 3
+    assert result["twelvedata"]["candles"] == result["dukascopy"]["candles"] == 3

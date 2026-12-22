@@ -46,6 +46,10 @@ See the [Phase 5 training and scoring guide](docs/ftt-prediction.md). Install op
 
 Use `python -m quantintel.backtest run --symbols USD/CAD` after acquiring enough history. The [Phase 6 guide](docs/walk-forward.md) explains the locked-holdout protocol, independent per-pair reports and forward drift diagnostics. All metrics require real historical input before market performance can be assessed.
 
+## Phase 7 — Historical population and validation
+
+Use the [Phase 7 guide](docs/phase7-history.md) for quota planning, a pilot backfill, coverage/feature readiness reporting, separate authorized Dukascopy imports and the existing walk-forward validation workflow. Actual market-data population and fitting must run with your private local or cloud database.
+
 ## Research roadmap
 
 1. Historical data acquisition and quality checks
