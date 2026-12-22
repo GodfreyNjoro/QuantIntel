@@ -2,12 +2,12 @@
 
 Machine learning-based market regime detection and breakout prediction for short-term algorithmic trading.
 
-QuantIntel investigates whether volatility compression, market structure and social trends can improve short-horizon breakout forecasts after trading costs. The initial research focuses on EUR/USD using completed 15-minute candles.
+QuantIntel investigates whether volatility compression, market structure and social trends can improve short-horizon breakout forecasts after trading costs. The current fixed-expiry research starts with USD/CAD using completed Twelve Data five-minute candles. Twelve Data is the sole supported market-price source.
 
 ## Current implementation
 
-- CSV candle validation and chronological ordering
-- PostgreSQL storage with repeatable imports
+- Candle validation and chronological ordering
+- PostgreSQL storage with repeatable Twelve Data ingestion
 - Schema for timestamped social trend observations
 - Data validation tests
 - Causal feature engineering and triple-barrier research labels
@@ -26,17 +26,17 @@ python -m pip install -r requirements.txt
 python -m pytest
 ```
 
-Activate the virtual environment before installing dependencies. Create a PostgreSQL database and set DATABASE_URL in your shell using the format in .env.example. Apply sql/schema.sql using psql or your database client.
+Activate the virtual environment before installing dependencies. Create a PostgreSQL database and set DATABASE_URL in your shell using the format in .env.example. Apply all three SQL scripts as described in the [collection guide](docs/twelve-data.md) or initialize the database with Docker Compose.
 
 ```bash
-python -m quantintel.ingest data/eurusd.csv --symbol EURUSD --source dukascopy --minutes 15
+python -m quantintel.collect backfill --symbols USD/CAD --start 2025-12-01 --end 2025-12-05
 ```
 
-The CSV must contain timestamp, open, high, low and close columns. Supply completed candles with explicit UTC timestamps. Obtain data from an authorized provider; no historical dataset is bundled.
+Only the Twelve Data collector writes market prices. Training, backtesting and prediction read its PostgreSQL records; no external historical dataset is bundled.
 
 ## Twelve Data collection
 
-The fixed-expiry research feed now uses Twelve Data. Follow the [collection and deployment guide](docs/twelve-data.md) to configure credentials privately, run a historical backfill, and start scheduled live collection. The original historical research workflows are preserved.
+The fixed-expiry research feed uses Twelve Data exclusively. Follow the [collection and deployment guide](docs/twelve-data.md) to configure credentials privately, run a historical backfill, and start scheduled live collection. Legacy alternate-feed acquisition commands are retired.
 
 ## Fixed-expiry prediction research
 
@@ -48,7 +48,7 @@ Use `python -m quantintel.backtest run --symbols USD/CAD` after acquiring enough
 
 ## Phase 7 — Historical population and validation
 
-Use the [Phase 7 guide](docs/phase7-history.md) for quota planning, a pilot backfill, coverage/feature readiness reporting, separate authorized Dukascopy imports and the existing walk-forward validation workflow. Actual market-data population and fitting must run with your private local or cloud database.
+Use the [Phase 7 guide](docs/phase7-history.md) for quota planning, a pilot backfill, coverage/feature readiness reporting and the existing walk-forward validation workflow. Actual market-data population and fitting must run with your private local or cloud database.
 
 ## Phase 7.1 — Rate-limit management
 

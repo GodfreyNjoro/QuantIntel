@@ -1,9 +1,9 @@
 # Phase 7 — Historical population and validation
 
-The existing Twelve Data collector is the primary research feed for the
-fixed-expiry engine. Phase 7 adds an offline quota plan, historical coverage
-audit, readiness counts for exact-expiry research and an optional **separate**
-Dukascopy CSV import. It does not mix provider prices or invent historical bars.
+Twelve Data is the sole supported research market-price feed for the
+fixed-expiry engine. Phase 7 provides offline quota planning, historical
+coverage and exact-expiry readiness counts. It does not mix provider prices
+or invent historical bars.
 
 The locally verified Windows setup uses the existing PostgreSQL container and
 a private host binding. Keep the current `compose.override.yaml`, `.env` and
@@ -61,33 +61,14 @@ or a guarantee of adequate samples in every purged fold. Long histories can
 consume substantial RAM; audit one pair at a time. The conventional FX weekly
 calendar is not a holiday calendar; inspect gaps rather than imputing prices.
 
-## 2. Optional authorized Dukascopy history
+## 2. Single-source scope
 
-Acquire a five-minute OHLC export from an authorized source. The importer does
-not automatically download from an unverified or undocumented endpoint.
-Normalize to these column names:
-`timestamp,open,high,low,close`. Use explicit offset or Z timestamps
-representing the **opening time** of complete candles. Do not relabel bid,
-ask or midpoint data as another price type. Do not give this CSV to the
-Twelve Data-only backtester as though it were Twelve Data data.
-
-```powershell
-.\.venv\Scripts\python.exe -m quantintel.phase7 import-dukascopy --symbol USD/CAD --csv data/dukascopy_usdcad_5m.csv --start 2025-12-01 --end 2025-12-05
-# Review the dry run before writing.
-.\.venv\Scripts\python.exe -m quantintel.phase7 import-dukascopy --symbol USD/CAD --csv data/dukascopy_usdcad_5m.csv --start 2025-12-01 --end 2025-12-05 --commit
-```
-
-Provide the actual date range and symbol of your export. The dry run requires
-no database. An import validates the entire input, rejects off-grid/out-of-range
-timestamps, non-finite prices and conflicting duplicate timestamps, counts
-and excludes conventional off-session bars, and commits calendar-month batches.
-Re-running the same file after interruption is idempotent; conflicting existing
-base-price records cause the affected month transaction to roll back. Earlier
-committed months remain intact. Source is fixed to `dukascopy`; all complete
-higher bars (15/30/60/240 minutes) are constructed only from that source.
-The audit reports independent coverage and matching-time close differences
-in basis points. It can flag mismatches but cannot certify platform price
-alignment. Do not combine feeds automatically.
+Alternate-provider ingestion and comparison commands are retired. The audit
+reports the Twelve Data feed only. Existing historical rows from other
+sources, if any, are retained unchanged but are excluded from all active
+market-data reads, repair planning, training and scoring. No database
+migration or checkpoint reset is required for this scope change. The
+collector, rate limits and primary-source tables are unchanged.
 
 ## 3. Validate the primary feed and train
 

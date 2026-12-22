@@ -87,12 +87,11 @@ python -m quantintel.ftt train --symbol USD/CAD --algorithm both --payout 0.8 --
 ```
 
 Train one pair at a time initially to avoid memory and CPU pressure. Supply
-`--algorithm xgboost` or `--algorithm lightgbm` to train one engine. For an
-offline trusted CSV with timestamp, open, high, low and close columns:
-
-```powershell
-python -m quantintel.ftt train --symbol USD/CAD --algorithm both --csv data/usdcad_5m.csv
-```
+`--algorithm xgboost` or `--algorithm lightgbm` to train one engine.
+Training reads completed Twelve Data candles from PostgreSQL only.
+Arbitrary standalone CSV training is no longer supported to preserve
+data provenance. Retrain any pre-existing bundle whose report does not identify
+a PostgreSQL input; the live/replay CLI rejects unverified legacy bundles.
 
 Each algorithm writes its owned, private bundle and readable report to
 `artifacts/USDCAD/<algorithm>/`. Do not commit these, underlying licensed
@@ -121,10 +120,10 @@ decision time strictly later than the model's evaluated-through timestamp.
 Stale or poor-quality data and unavailable horizons yield WAIT. A live
 scoring request never silently falls back to historical predictions.
 
-Offline forward research can use `predict --csv ... --as-of <ISO timestamp with timezone>`
-with a CSV that ends by the supplied timestamp. The same freshness rules apply,
-but the live PostgreSQL quality-report requirement is disabled. This mode is
-not evidence that a live feed has been tested.
+Historical forward research can use `predict --as-of <ISO timestamp with timezone>`
+with stored Twelve Data records. The same freshness rules apply relative to
+the supplied timestamp, but the live quality-report requirement is disabled.
+This replay mode is not evidence that the current live feed has been tested.
 
 Optional CPU ML image (collector Dockerfile remains lightweight):
 ```bash

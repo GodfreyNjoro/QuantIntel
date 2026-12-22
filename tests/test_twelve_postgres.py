@@ -15,6 +15,12 @@ from quantintel.twelve_store import PostgresBudget, PostgresStore
 START = datetime(2025, 12, 1, tzinfo=timezone.utc)
 
 
+class RedactedDSN(str):
+    """Connect normally, but never display a connection string in pytest arguments."""
+    def __repr__(self):
+        return "<redacted PostgreSQL DSN>"
+
+
 @pytest.fixture
 def dsn():
     base = os.getenv("TEST_DATABASE_URL")
@@ -30,7 +36,7 @@ def dsn():
                 conn.execute((Path(__file__).parents[1] / "sql" / name).read_text())
         with psycopg.connect(isolated, autocommit=True) as conn:
             conn.execute((Path(__file__).parents[1] / "sql" / "rate_limits.sql").read_text())
-        yield isolated
+        yield RedactedDSN(isolated)
     finally:
         with psycopg.connect(base) as conn:
             conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
@@ -84,23 +90,37 @@ def test_checkpoint_rolls_back_on_bad_insert(dsn):
     assert store.checkpoint("USD/CAD", START, end) == START
 
 
-def test_phase7_import_source_isolation_idempotence_and_rollback(dsn):
-    from quantintel.phase7 import audit, save_month
+def test_twelvedata_only_ingestion_audit_and_model_read(dsn, monkeypatch):
+    from quantintel.phase7 import audit
+    from quantintel.ftt import read_candles
 
+    store = PostgresStore(dsn)
     initial = [Candle(START + i*STEP, 1.4, 1.42, 1.39, 1.41) for i in range(3)]
-    PostgresStore(dsn).save("USD/CAD", Batch(initial), "live", {})
-    save_month(dsn, "USD/CAD", initial)
-    save_month(dsn, "USD/CAD", initial)
-    conflict = Candle(START, 1.4, 1.42, 1.39, 1.40)
-    extra = Candle(START + 3*STEP, 1.4, 1.42, 1.39, 1.41)
-    with pytest.raises(ValueError, match="conflict"):
-        save_month(dsn, "USD/CAD", [conflict, extra])
+    store.save("USD/CAD", Batch(initial), "historical", {})
+    store.save("USD/CAD", Batch(initial), "live", {})
     with psycopg.connect(dsn) as conn:
-        assert conn.execute("SELECT source,count(*) FROM candles GROUP BY source ORDER BY source").fetchall() == [
-            ("dukascopy", 4), ("twelvedata", 4)]
-    result = audit(dsn, ["USD/CAD"], START, START + 4*STEP)["pairs"][0]
-    assert result["feed_comparison"]["matched_candle_opens"] == 3
-    assert result["twelvedata"]["candles"] == result["dukascopy"]["candles"] == 3
+        # A deliberately retained legacy row must not satisfy the current feed's gap
+        # or enter a training dataset. The migration does not delete old data.
+        extra = START+3*STEP
+        conn.execute("""INSERT INTO candles
+            (source,symbol,timeframe_minutes,candle_time,open,high,low,close)
+            VALUES ('legacy_provider','USDCAD',5,%s,1.4,1.42,1.39,1.41)""", (extra,))
+        assert conn.execute("SELECT count(*) FROM candles WHERE source='twelvedata'").fetchone() == (4,)
+    result = audit(dsn, ["USD/CAD"], START, START+4*STEP)["pairs"][0]
+    assert set(result) == {"symbol","twelvedata"}
+    assert result["twelvedata"]["candles"] == 3
+    assert result["twelvedata"]["missing_open_session_slots"] == 1
+    assert store.missing_ranges("USD/CAD", START, START+4*STEP) == [(extra,START+4*STEP)]
+    monkeypatch.setenv("DATABASE_URL", str(dsn))
+    frame, _ = read_candles("USD/CAD", START+4*STEP)
+    assert len(frame) == 3
+
+
+def test_connection_fixture_repr_does_not_reveal_credentials():
+    from _pytest._io.saferepr import saferepr
+    dsn = RedactedDSN("user=fixture password=TEST_SECRET")
+    assert "TEST_SECRET" not in repr(dsn)
+    assert "TEST_SECRET" not in saferepr(dsn)
 
 
 def test_shared_rolling_window_across_midnight_and_cooldown(dsn):

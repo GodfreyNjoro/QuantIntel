@@ -1,12 +1,21 @@
 # Historical market research
 
-The downloader uses the OANDA practice API as an alternative to the initially proposed Dukascopy feed. An authorized practice token is required; instrument availability depends on account access. Quotes are midpoint prices, not executable bid/ask prices.
+Twelve Data is the only market-price source. Acquire historical and live
+five-minute candles using the shared-budget collector. See
+[Phase 7](phase7-history.md) and the [rate-limit guide](rate-limits.md).
 
-Set OANDA_TOKEN in your shell (never commit credentials).
+```powershell
+python -m quantintel.collect backfill --symbols USD/CAD --start 2023-12-22 --end 2026-12-22 --wait-for-budget
+python -m quantintel.phase7 audit --symbols USD/CAD --start 2023-12-22 --end 2026-12-22 --features
+```
 
-    python -m quantintel.download --symbol EURUSD --start 2021-12-01 --end 2026-12-01 --output data/eurusd.csv
-    python -m quantintel.research data/eurusd.csv --output reports/eurusd
+The old external downloader and arbitrary-source CSV ingestion commands are
+retired. Training, walk-forward evaluation, forward drift and prediction use
+the stored Twelve Data rows, with no alternate-provider or raw CSV input.
+Generic descriptive CSV analysis utilities remain for trusted exports from
+the same feed; they neither write market prices nor train production research
+bundles.
 
-Repeat for GBPUSD and XAUUSD. Date ranges are UTC, end-exclusive. The downloader requests 30-day windows and skips incomplete candles. The research command produces complete hourly and four-hour candles and a JSON quality report. Aggregated timestamps denote interval starts; features become available only at interval end.
-
-Gap counts include scheduled market closures and are not estimates of missing tradable candles. UTC hour buckets are fixed, not daylight-saving-adjusted exchange sessions. Compression is a descriptive rolling range statistic, not a trading signal. No live API or real historical dataset has been validated yet. Four local unit tests passed using controlled fixtures, including a mocked API response.
+UTC timestamps denote candle opens; aggregate features become available at
+interval end. Distinguish conventional FX open-session missing intervals
+from holidays and provider-specific sessions. Do not fill missing prices.

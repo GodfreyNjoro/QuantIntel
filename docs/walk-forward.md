@@ -85,7 +85,7 @@ The price at the close is an analytical proxy; actual platform prices,
 publication/entry latency, fees, OTC products and settlement can differ.
 Payout and tie treatment are hypothetical, not broker-verified.
 
-## Run with stored or CSV data
+## Run with stored Twelve Data
 
 Install optional ML requirements and run the Phase 4 collector first:
 
@@ -94,10 +94,12 @@ python -m pip install -r requirements-ml.txt
 python -m quantintel.backtest run --symbols USD/CAD --folds 3 --payout 0.8
 ```
 
-For a supplied, trusted Twelve Data single-pair OHLC CSV:
+Training/evaluation uses stored Twelve Data candles only. Regenerate old
+drift references without PostgreSQL input provenance before forward checks. To predefine the
+holdout boundary, use:
 
 ```powershell
-python -m quantintel.backtest run --symbols USD/CAD --csv data/usdcad_5m.csv --folds 3 --holdout-start 2026-10-01T00:00:00Z
+python -m quantintel.backtest run --symbols USD/CAD --folds 3 --holdout-start 2026-10-01T00:00:00Z
 ```
 
 Compare all five requested pairs sequentially (each requires adequate

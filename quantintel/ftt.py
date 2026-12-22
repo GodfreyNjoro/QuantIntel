@@ -24,13 +24,11 @@ def now_utc():
     return datetime.now(UTC)
 
 
-def read_candles(symbol, as_of, csv=None, require_live=False):
+def read_candles(symbol, as_of, require_live=False):
     if symbol not in SYMBOLS:
         raise ValueError("Unsupported pair")
-    if csv:
-        return pd.read_csv(csv), None
     if not os.getenv("DATABASE_URL"):
-        raise ValueError("Set DATABASE_URL or specify --csv")
+        raise ValueError("Set DATABASE_URL to the Twelve Data research database")
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         with conn.cursor() as cur:
@@ -170,7 +168,6 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     train = sub.add_parser("train")
     train.add_argument("--symbol", choices=SYMBOLS, required=True)
-    train.add_argument("--csv", type=Path, help="Optional trusted Twelve Data OHLC CSV")
     train.add_argument("--algorithm", choices=["xgboost", "lightgbm", "both"], default="both")
     train.add_argument("--output", type=Path, default=Path("artifacts"))
     train.add_argument("--payout", type=float, default=.8, help="Hypothetical net profit per unit stake")
@@ -180,19 +177,16 @@ def main():
     predict = sub.add_parser("predict")
     predict.add_argument("--symbol", choices=SYMBOLS, required=True)
     predict.add_argument("--bundle", type=Path, required=True, help="Load only your own trusted model")
-    predict.add_argument("--csv", type=Path, help="Optional offline CSV for research")
-    predict.add_argument("--as-of", help="Offline CSV replay timestamp, with timezone")
+    predict.add_argument("--as-of", help="Historical Twelve Data database replay timestamp, with timezone")
     args = parser.parse_args()
     as_of = now_utc()
     if args.command == "predict" and args.as_of:
-        if not args.csv:
-            parser.error("--as-of is only supported for offline CSV replay")
         as_of = pd.Timestamp(args.as_of)
-        if as_of.tzinfo is None:
-            parser.error("--as-of must include a timezone")
+        if as_of.tzinfo is None or as_of > pd.Timestamp(now_utc()):
+            parser.error("--as-of must include a timezone and must not be in the future")
     try:
-        frame, quality = read_candles(args.symbol, as_of, args.csv,
-                                      require_live=args.command == "predict" and not args.csv)
+        frame, quality = read_candles(args.symbol, as_of,
+                                      require_live=args.command == "predict" and not args.as_of)
         if args.command == "train":
             if not 1 <= args.threads <= 8:
                 parser.error("--threads must be between 1 and 8")
@@ -202,7 +196,7 @@ def main():
                 bundle, report = train_models(
                     frame, args.symbol, algorithm, as_of, payout=args.payout, edge=args.edge,
                     tie_return=args.tie_return, threads=args.threads)
-                report["input"] = "user_supplied_csv" if args.csv else "postgresql"
+                report["input"] = "postgresql"
                 directory = args.output / args.symbol.replace("/", "") / algorithm
                 # One versioned bundle includes the corresponding report so it cannot become detached.
                 bundle["report"] = report
@@ -213,9 +207,11 @@ def main():
             print(json.dumps({"research_only": True, "output": outputs}))
         else:
             bundle = joblib.load(args.bundle)
+            if bundle.get("report", {}).get("input") != "postgresql":
+                raise ValueError("Model must have Twelve Data database provenance; retrain the bundle")
             if bundle.get("symbol") != args.symbol:
                 raise ValueError("Bundle currency pair does not match")
-            print(json.dumps(score(bundle, frame, as_of, quality, require_live=not args.csv),
+            print(json.dumps(score(bundle, frame, as_of, quality, require_live=not args.as_of),
                              indent=2, allow_nan=False))
     except ValueError as exc:
         parser.exit(1, f"Research command stopped: {exc}\n")

@@ -1,21 +1,16 @@
-"""Historical coverage, provider-separated import and daily quota planning."""
+"""Twelve Data historical coverage and daily quota planning."""
 import argparse
 import json
 import math
 import os
-from collections import defaultdict
 from datetime import datetime, timedelta
-from pathlib import Path
 
 import pandas as pd
 
 from quantintel.ftt_features import HORIZONS, build_ftt_features, completed_candles, exact_expiry_labels
 from quantintel.twelve_data import (
-    Batch, Candle, PRICE_COLUMNS, STEP, SYMBOLS, TIMEFRAMES, UTC,
-    aggregate_candles, floor_time, market_open, quality_report, utc_now,
+    Batch, Candle, SYMBOLS, UTC, market_open, quality_report, utc_now,
 )
-
-SOURCES = ("twelvedata", "dukascopy")
 
 
 def window(start, end, now=None):
@@ -49,94 +44,17 @@ def credit_plan(start, end, pairs, start_hour=6, end_hour=18, daily=800, histori
     }
 
 
-def read_history(path, start, end):
-    """Require a normalized, authorized five-minute CSV with explicit offsets."""
-    raw = pd.read_csv(path)
-    needed = {"timestamp", *PRICE_COLUMNS}
-    if not needed.issubset(raw.columns):
-        raise ValueError("Expected timestamp, open, high, low, close columns")
-    if raw.empty:
-        raise ValueError("Empty historical file")
-    if not raw.timestamp.astype(str).str.contains(r"(?:Z|[+-]\d{2}:?\d{2})$", regex=True).all():
-        raise ValueError("Every timestamp must include an explicit UTC offset")
-    raw["timestamp"] = pd.to_datetime(raw.timestamp, format="mixed", utc=True, errors="raise")
-    if raw.timestamp.isna().any() or not raw.timestamp.eq(raw.timestamp.dt.floor("5min")).all():
-        raise ValueError("Invalid or off-grid five-minute timestamp")
-    raw[PRICE_COLUMNS] = raw[PRICE_COLUMNS].apply(pd.to_numeric, errors="raise")
-    seen = {}
-    batch = Batch([])
-    for row in raw[["timestamp", *PRICE_COLUMNS]].itertuples(index=False, name=None):
-        stamp = row[0].to_pydatetime()
-        values = tuple(float(v) for v in row[1:])
-        if not start <= stamp < end or stamp != floor_time(stamp):
-            raise ValueError("Candle outside requested range or off five-minute grid")
-        if not all(math.isfinite(v) and v > 0 for v in values) or values[1] < max(values) or values[2] > min(values):
-            raise ValueError("Invalid OHLC prices")
-        candle = Candle(stamp, *values)
-        if stamp in seen:
-            if seen[stamp] != candle:
-                raise ValueError("Conflicting duplicate timestamps")
-            batch.duplicates += 1
-            continue
-        seen[stamp] = candle
-        if not market_open(stamp):
-            batch.outside_session += 1
-            continue
-        batch.candles.append(candle)
-    batch.candles.sort(key=lambda c: c.timestamp)
-    if not batch.candles:
-        raise ValueError("No conventional open-session candles in file")
-    return batch
-
-
-def month_batches(candles):
-    groups = defaultdict(list)
-    for candle in candles:
-        groups[candle.timestamp.strftime("%Y-%m")].append(candle)
-    return [groups[key] for key in sorted(groups)]
-
-
 def connect(dsn):
     import psycopg
     return psycopg.connect(dsn)
 
 
-def save_month(dsn, symbol, rows):
-    """Commit one month at a time; reruns verify existing prices, never overwrite them."""
-    key = symbol.replace("/", "")
-    begin = floor_time(rows[0].timestamp, 240)
-    finish = floor_time(rows[-1].timestamp, 240) + timedelta(hours=4)
-    stmt = """
-        INSERT INTO candles (source,symbol,timeframe_minutes,candle_time,open,high,low,close)
-        VALUES ('dukascopy',%s,%s,%s,%s,%s,%s,%s)
-        ON CONFLICT DO NOTHING
-    """
-    with connect(dsn) as conn, conn.cursor() as cur:
-        cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("dukascopy:" + key,))
-        cur.executemany(stmt, [(key, 5, c.timestamp, c.open, c.high, c.low, c.close) for c in rows])
-        cur.execute("""
-            SELECT candle_time,open,high,low,close FROM candles
-            WHERE source='dukascopy' AND symbol=%s AND timeframe_minutes=5
-              AND candle_time >= %s AND candle_time < %s ORDER BY candle_time
-        """, (key, begin, finish))
-        base = [Candle(*r) for r in cur.fetchall()]
-        stored = {c.timestamp: c for c in base}
-        if any(stored.get(c.timestamp) != c for c in rows):
-            raise ValueError("Existing Dukascopy prices conflict; month rolled back")
-        # Derived bars are deterministic from the current same-source base history.
-        for minutes in TIMEFRAMES:
-            derived = aggregate_candles(base, minutes)
-            cur.executemany(stmt.replace("DO NOTHING", """DO UPDATE SET
-                open=EXCLUDED.open,high=EXCLUDED.high,low=EXCLUDED.low,close=EXCLUDED.close"""),
-                [(key, minutes, c.timestamp, c.open, c.high, c.low, c.close) for c in derived])
-
-
-def fetch_history(cur, source, symbol, start, end):
+def fetch_history(cur, symbol, start, end):
     cur.execute("""
         SELECT candle_time,open,high,low,close FROM candles
-        WHERE source=%s AND symbol=%s AND timeframe_minutes=5
+        WHERE source='twelvedata' AND symbol=%s AND timeframe_minutes=5
           AND candle_time >= %s AND candle_time < %s ORDER BY candle_time
-    """, (source, symbol.replace("/", ""), start, end))
+    """, (symbol.replace("/", ""), start, end))
     return [Candle(*row) for row in cur.fetchall()]
 
 
@@ -168,26 +86,13 @@ def coverage(rows, start, end, features=False):
     return report
 
 
-def compare_sources(live, external):
-    primary = {c.timestamp: c.close for c in live}
-    secondary = {c.timestamp: c.close for c in external}
-    common = sorted(primary.keys() & secondary.keys())
-    diff = pd.Series([abs(primary[t]-secondary[t])/primary[t]*10000 for t in common], dtype=float)
-    return {"matched_candle_opens": len(common),
-            "median_absolute_close_difference_bps": float(diff.median()) if common else None,
-            "p95_absolute_close_difference_bps": float(diff.quantile(.95)) if common else None,
-            "note": "Overlap diagnostics only. No feeds are merged and no platform quote equivalence is implied."}
-
-
 def audit(dsn, symbols, start, end, features=False):
     results = []
     with connect(dsn) as conn, conn.cursor() as cur:
         cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         for symbol in symbols:
-            live, external = (fetch_history(cur, s, symbol, start, end) for s in SOURCES)
-            results.append({"symbol": symbol, "twelvedata": coverage(live, start, end, features),
-                            "dukascopy": coverage(external, start, end),
-                            "feed_comparison": compare_sources(live, external)})
+            rows = fetch_history(cur, symbol, start, end)
+            results.append({"symbol": symbol, "twelvedata": coverage(rows, start, end, features)})
     return {"research_only": True, "start": start.isoformat(), "end_exclusive": end.isoformat(),
             "pairs": results,
             "note": "Conventional FX calendar; missing slots can include holidays. "
@@ -199,8 +104,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     plan = sub.add_parser("plan")
     check = sub.add_parser("audit")
-    load = sub.add_parser("import-dukascopy")
-    for command in (plan, check, load):
+    for command in (plan, check):
         command.add_argument("--start", required=True)
         command.add_argument("--end", required=True)
     for command in (plan, check):
@@ -210,9 +114,6 @@ def main():
     plan.add_argument("--live-pairs", type=int, default=5)
     plan.add_argument("--daily", type=int, default=800)
     check.add_argument("--features", action="store_true", help="Calculate readiness and shared label coverage")
-    load.add_argument("--symbol", choices=SYMBOLS, required=True)
-    load.add_argument("--csv", type=Path, required=True)
-    load.add_argument("--commit", action="store_true", help="Write month batches; default is dry run")
     args = parser.parse_args()
     try:
         start, end = window(args.start, args.end)
@@ -221,17 +122,8 @@ def main():
                 raise ValueError("Duplicate pair in plan")
             result = credit_plan(start, end, args.live_pairs, args.start_hour, args.end_hour, args.daily,
                                  historical_pairs=len(args.symbols))
-        elif args.command == "audit":
-            result = audit(os.environ["DATABASE_URL"], args.symbols, start, end, args.features)
         else:
-            batch = read_history(args.csv, start, end)
-            months = month_batches(batch.candles)
-            result = {"source": "dukascopy", "symbol": args.symbol, "dry_run": not args.commit,
-                      "months": len(months), "quality": quality_report(batch, start, end)}
-            if args.commit:
-                for rows in months:
-                    save_month(os.environ["DATABASE_URL"], args.symbol, rows)
-                result["committed"] = True
+            result = audit(os.environ["DATABASE_URL"], args.symbols, start, end, args.features)
         print(json.dumps(result, indent=2, allow_nan=False))
     except (KeyError, ValueError) as exc:
         parser.exit(1, f"Phase 7 stopped: {exc}\n")

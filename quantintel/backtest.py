@@ -35,7 +35,7 @@ def save_results(directory, report, outputs):
     if "drift_reference" in outputs:
         write_json(directory/"drift_reference.json", {
             "research_only":True,"symbol":report["symbol"],"feature_version":FEATURE_VERSION,
-            "source":report["source"],"evaluated_through":report["holdout"]["evaluated_through"],
+            "source":report["source"],"input":report.get("input"),"evaluated_through":report["holdout"]["evaluated_through"],
             "reference":outputs["drift_reference"]})
     if "bundle" in outputs:
         # Same versioned research bundle as Phase 5, but only for the locked
@@ -71,7 +71,6 @@ def main():
     sub = parser.add_subparsers(dest="command",required=True)
     run = sub.add_parser("run",help="Walk-forward validation then locked final evaluation")
     run.add_argument("--symbols",nargs="+",choices=SYMBOLS,required=True)
-    run.add_argument("--csv",type=Path,help="Trusted single-pair UTC OHLC CSV; otherwise PostgreSQL")
     run.add_argument("--algorithm",choices=[*ALGORITHMS,"both"],default="both")
     run.add_argument("--folds",type=int,default=3)
     run.add_argument("--holdout-start",help="Optional explicit ISO timestamp with timezone")
@@ -86,7 +85,6 @@ def main():
     drift.add_argument("--symbol",choices=SYMBOLS,required=True)
     drift.add_argument("--reference",type=Path,required=True)
     drift.add_argument("--since",required=True,help="ISO timestamp with timezone, after final holdout")
-    drift.add_argument("--csv",type=Path)
     drift.add_argument("--minimum-rows",type=int,default=150)
     drift.add_argument("--threshold",type=float,default=.2)
     args = parser.parse_args()
@@ -94,13 +92,13 @@ def main():
     as_of = now_utc()
     try:
         if args.command=="drift":
-            f,_ = read_candles(args.symbol,as_of,args.csv)
+            f,_ = read_candles(args.symbol,as_of)
             ref = json.loads(args.reference.read_text())
+            if ref.get("input") != "postgresql":
+                raise ValueError("Drift reference must originate from a Twelve Data database run")
             print(json.dumps(forward_drift(ref,f,args.symbol,as_of,args.since,args.minimum_rows,args.threshold),
                              indent=2,allow_nan=False))
             return
-        if args.csv and len(args.symbols)!=1:
-            parser.error("CSV input supports exactly one pair")
         if len(set(args.symbols))!=len(args.symbols):
             parser.error("Duplicate symbols")
         if not 2 <= args.folds <= 12 or not 1 <= args.threads <= 8 or not 1 <= args.trees <= 500 or args.minimum_trades < 1:
@@ -112,7 +110,7 @@ def main():
         summary = []
         for symbol in args.symbols:
             try:
-                f,_ = read_candles(symbol,as_of,args.csv)
+                f,_ = read_candles(symbol,as_of)
                 report,outputs = run_backtest(f,symbol,as_of,algorithms=algorithms,folds=args.folds,
                                                holdout_start=args.holdout_start,payout=args.payout,edge=args.edge,
                                                tie_return=args.tie_return,minimum_trades=args.minimum_trades,
@@ -120,7 +118,7 @@ def main():
             except InsufficientData as exc:
                 summary.append({"symbol":symbol,"status":"insufficient_data","reason":str(exc)})
                 continue
-            report["input"] = "user_supplied_csv" if args.csv else "postgresql"
+            report["input"] = "postgresql"
             directory = root/symbol.replace("/","")
             save_results(directory,report,outputs)
             summary.append({"symbol":symbol,"status":"evaluated" if report["holdout"] else "unavailable",

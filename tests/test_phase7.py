@@ -1,23 +1,15 @@
 from datetime import datetime, timedelta, timezone
+import sys
 
-import pandas as pd
 import pytest
 
-from quantintel.phase7 import (
-    compare_sources, coverage, credit_plan, month_batches, read_history, window,
-)
+from quantintel.phase7 import coverage, credit_plan, fetch_history, window
 from quantintel.twelve_data import Candle
 
 UTC = timezone.utc
 START = datetime(2026, 1, 5, tzinfo=UTC)
 END = START + timedelta(days=1)
 ROW = [1.4, 1.41, 1.39, 1.405]
-
-
-def csv(tmp_path, rows):
-    path = tmp_path / "historical.csv"
-    pd.DataFrame(rows, columns=["timestamp", "open", "high", "low", "close"]).to_csv(path, index=False)
-    return path
 
 
 def test_credit_plan_reserves_live_budget():
@@ -38,52 +30,86 @@ def test_window_rejects_future_and_reversed_dates():
         window("2026-01-06", "2026-01-05", END)
 
 
-def test_read_history_sorts_deduplicates_and_validates_offset(tmp_path):
-    path = csv(tmp_path, [["2026-01-05T00:05:00Z", *ROW],
-                          ["2026-01-05T03:00:00+03:00", *ROW],
-                          ["2026-01-05T00:00:00Z", *ROW]])
-    result = read_history(path, START, END)
-    assert result.duplicates == 1
-    assert [r.timestamp for r in result.candles] == [START, START + timedelta(minutes=5)]
-
-
-@pytest.mark.parametrize("stamp,values", [
-    ("2026-01-05T00:00:00", ROW),
-    ("2026-01-05T00:01:00Z", ROW),
-    ("2026-01-06T00:00:00Z", ROW),
-    ("2026-01-05T00:00:00Z", [1.4, 1.3, 1.39, 1.405]),
-    ("2026-01-05T00:00:00Z", [1.4, float("inf"), 1.39, 1.405]),
-])
-def test_reject_bad_history(tmp_path, stamp, values):
-    with pytest.raises(ValueError):
-        read_history(csv(tmp_path, [[stamp, *values]]), START, END)
-
-
-def test_reject_conflicting_duplicates(tmp_path):
-    stamp = START.isoformat()
-    with pytest.raises(ValueError, match="Conflicting"):
-        read_history(csv(tmp_path, [[stamp, *ROW], [stamp, 1.4, 1.41, 1.39, 1.406]]), START, END)
-
-
-def test_coverage_and_compare_no_synthetic_rows():
+def test_coverage_does_not_fill_missing_candles():
     c = Candle(START, *ROW)
     report = coverage([c], START, START + timedelta(minutes=15))
     assert report["candles"] == 1
     assert report["missing_open_session_slots"] == 2
     assert report["coverage_fraction"] == pytest.approx(1/3)
-    other = Candle(START, 1.4, 1.41, 1.39, 1.406)
-    comparison = compare_sources([c], [other])
-    assert comparison["matched_candle_opens"] == 1
-    assert comparison["p95_absolute_close_difference_bps"] > 0
-    assert compare_sources([c], [])["median_absolute_close_difference_bps"] is None
-
-
-def test_month_chunks_repeatable():
-    rows = [Candle(START, *ROW), Candle(START + timedelta(days=31), *ROW)]
-    assert month_batches(rows) == [[rows[0]], [rows[1]]]
 
 
 def test_empty_readiness_has_no_fake_observations():
     report = coverage([], START, END, features=True)
     assert report["ready_feature_rows"] == 0
     assert report["complete_common_label_rows"] == 0
+
+
+def test_audit_query_fixes_market_source():
+    class Cursor:
+        def execute(self, query, params):
+            assert "source='twelvedata'" in query
+            assert params == ("USDCAD", START, END)
+        def fetchall(self):
+            return [(START,*ROW)]
+    assert fetch_history(Cursor(),"USD/CAD",START,END) == [Candle(START,*ROW)]
+
+
+@pytest.mark.parametrize("module,args", [
+    ("quantintel.ftt", ["train","--symbol","USD/CAD","--csv","market.csv"]),
+    ("quantintel.ftt", ["predict","--symbol","USD/CAD","--bundle","model.joblib","--csv","market.csv"]),
+    ("quantintel.backtest", ["run","--symbols","USD/CAD","--csv","market.csv"]),
+    ("quantintel.backtest", ["drift","--symbol","USD/CAD","--reference","ref.json","--since","2026-01-01T00:00:00Z","--csv","market.csv"]),
+])
+def test_model_cli_rejects_unverified_csv(module,args,monkeypatch):
+    import importlib
+    monkeypatch.setattr(sys,"argv",[module,*args])
+    with pytest.raises(SystemExit) as exc:
+        importlib.import_module(module).main()
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("module", ["quantintel.download","quantintel.ingest"])
+def test_legacy_market_writers_retired(module):
+    import importlib
+    with pytest.raises(SystemExit,match="Twelve Data"):
+        importlib.import_module(module).main()
+
+
+def test_model_reader_uses_fixed_source(monkeypatch):
+    from quantintel import ftt
+
+    class Cursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def execute(self, query, params):
+            assert "source=%s" in query and params == ("twelvedata","USDCAD",END)
+
+        def fetchall(self):
+            return [(START,*ROW)]
+
+    class Conn(Cursor):
+        def cursor(self):
+            return Cursor()
+
+        def execute(self, query):
+            assert "READ ONLY" in query
+
+    monkeypatch.setenv("DATABASE_URL", "test-dsn")
+    monkeypatch.setattr(ftt.psycopg,"connect",lambda _: Conn())
+    frame, quality = ftt.read_candles("USD/CAD",END)
+    assert len(frame) == 1 and quality is None
+
+
+def test_legacy_csv_model_bundle_is_refused(monkeypatch,capsys):
+    from quantintel import ftt
+    monkeypatch.setattr(sys,"argv",["ftt","predict","--symbol","USD/CAD","--bundle","old.joblib"])
+    monkeypatch.setattr(ftt,"read_candles",lambda *a,**kw:(None,None))
+    monkeypatch.setattr(ftt.joblib,"load",lambda _: {"symbol":"USD/CAD","report":{"input":"user_supplied_csv"}})
+    with pytest.raises(SystemExit) as exc:
+        ftt.main()
+    assert exc.value.code == 1
+    assert "database provenance" in capsys.readouterr().err

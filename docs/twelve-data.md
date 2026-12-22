@@ -1,8 +1,10 @@
 # Twelve Data collection
 
-QuantIntel's initial fixed-expiry research feed is Twelve Data. The original CSV
-and OANDA research commands remain available, but the new pipeline needs only
-one Twelve Data key. No real-money trading or prediction is implemented here.
+QuantIntel uses Twelve Data as its sole supported market-data provider.
+Alternate-provider download and arbitrary-source database ingestion are
+retired; only the shared-budget collector populates market prices. The
+training and scoring tools read the stored Twelve Data rows only. No
+real-money orders are supported.
 
 ## Local installation
 

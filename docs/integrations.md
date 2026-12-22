@@ -1,4 +1,8 @@
-# External data sources
+# Market data and future research integrations
+
+Twelve Data is the sole market-price provider. The references below are
+context for future platform alignment and optional research; neither is
+currently used as a market data feed or live order integration.
 
 ## Olymp Trade
 Platform: https://olymptrade.com/
