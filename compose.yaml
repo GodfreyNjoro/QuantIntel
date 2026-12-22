@@ -10,6 +10,7 @@ services:
       - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
       - ./sql/twelve_data.sql:/docker-entrypoint-initdb.d/02-twelve-data.sql:ro
       - ./sql/rate_limits.sql:/docker-entrypoint-initdb.d/03-rate-limits.sql:ro
+      - ./sql/live_predictions.sql:/docker-entrypoint-initdb.d/04-live-predictions.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U quantintel -d quantintel"]
       interval: 5s
@@ -31,6 +32,22 @@ services:
       db:
         condition: service_healthy
     command: ["live"]
+    restart: unless-stopped
+  predictor:
+    profiles: ["prediction"]
+    build:
+      context: .
+      dockerfile: Dockerfile.ml
+    entrypoint: ["python", "-m", "quantintel.live"]
+    command: ["run", "--symbols", "USD/CAD"]
+    environment:
+      DATABASE_URL: "host=db port=5432 dbname=quantintel user=quantintel"
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./artifacts:/app/artifacts:ro
+    depends_on:
+      db:
+        condition: service_healthy
     restart: unless-stopped
 volumes:
   postgres_data:

@@ -131,8 +131,9 @@ docker build -f Dockerfile.ml -t quantintel-ml .
 ```
 The build and ARM deployment need verification. In production mount the model
 artifact directory persistently and provide DATABASE_URL and credentials through
-secure environment configuration. The prediction command is one-shot; its
-continuous scheduling, dashboard and immutable prediction ledger are later work.
+secure environment configuration. The one-shot prediction command remains for research. The [Phase 8 service](live-predictions.md)
+provides scheduled inference, an immutable prediction ledger and exact-expiry
+outcomes for explicitly registered, walk-forward-screened models; dashboard is later work.
 
 ## Verification
 

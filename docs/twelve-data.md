@@ -9,7 +9,8 @@ real-money orders are supported.
 ## Local installation
 
 Use Python 3.11/3.12 and PostgreSQL. Install requirements, create a database and
-apply `sql/schema.sql`, `sql/twelve_data.sql` and `sql/rate_limits.sql` using psql. Copy
+apply `sql/schema.sql`, `sql/twelve_data.sql`, `sql/rate_limits.sql` and
+`sql/live_predictions.sql` using psql. Copy
 `.env.example` to a private .env file for Docker Compose. For the Python CLI,
 export the variables explicitly (it does not automatically load .env).
 Use a personal machine and network, not a workplace device.
@@ -25,6 +26,7 @@ $env:TWELVE_DATA_API_KEY = [System.Net.NetworkCredential]::new("", $secret).Pass
 psql "$env:DATABASE_URL" -f sql/schema.sql
 psql "$env:DATABASE_URL" -f sql/twelve_data.sql
 psql "$env:DATABASE_URL" -f sql/rate_limits.sql
+psql "$env:DATABASE_URL" -f sql/live_predictions.sql
 python -m quantintel.collect backfill --symbols USD/CAD --start 2025-12-01 --end 2025-12-05
 python -m quantintel.collect live --symbols USD/CAD --once
 ```
@@ -109,7 +111,7 @@ SELECT utc_day, daily_used, minute_used, blocked FROM twelve_data_budget;
 ## Docker Compose deployment
 
 Set POSTGRES_PASSWORD and TWELVE_DATA_API_KEY in your private .env file.
-For a fresh database, Compose initializes all three SQL scripts automatically.
+For a fresh database, Compose initializes all four SQL scripts automatically.
 
 ```bash
 docker compose up -d db

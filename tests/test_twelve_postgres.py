@@ -35,7 +35,8 @@ def dsn():
             for name in ("schema.sql", "twelve_data.sql"):
                 conn.execute((Path(__file__).parents[1] / "sql" / name).read_text())
         with psycopg.connect(isolated, autocommit=True) as conn:
-            conn.execute((Path(__file__).parents[1] / "sql" / "rate_limits.sql").read_text())
+            for name in ("rate_limits.sql","live_predictions.sql"):
+                conn.execute((Path(__file__).parents[1] / "sql" / name).read_text())
         yield RedactedDSN(isolated)
     finally:
         with psycopg.connect(base) as conn:
@@ -175,3 +176,52 @@ def test_historical_reservation_respects_live_priority(dsn):
     budget.reserve()
     with psycopg.connect(dsn) as conn:
         assert conn.execute("SELECT daily_used FROM twelve_data_budget").fetchone() == (1,)
+
+
+def test_live_prediction_cycle_idempotency_and_exact_settlement(dsn):
+    from quantintel.live import record_cycle, settle_due, summary, latest, wait_payload
+    slot = START+5*STEP
+    published = slot+timedelta(seconds=60)
+    expiry = slot+STEP
+    result = {"symbol":"USD/CAD","source":"twelvedata","research_only":True,"status":"RESEARCH",
+              "decision_at":slot.isoformat(),"entry_price_proxy":1.4,
+              "policy":{"payout":.8,"edge":.03,"tie_return":0.},
+              "horizons":[{"minutes":5,"decision":"UP","expiry_at":expiry.isoformat(),
+                           "probabilities":{"DOWN":.2,"TIE":.05,"UP":.75}}]}
+    assert record_cycle(dsn,"USD/CAD",slot,published,"a"*64,result)
+    assert not record_cycle(dsn,"USD/CAD",slot,published,None,wait_payload("USD/CAD","late",published))
+    assert settle_due(dsn,expiry)["settled"]==0
+    # A different-source price cannot settle the forecast.
+    with psycopg.connect(dsn) as conn:
+        conn.execute("""INSERT INTO candles (source,symbol,timeframe_minutes,candle_time,open,high,low,close)
+                        VALUES ('legacy','USDCAD',5,%s,1.4,1.5,1.3,1.5)""",(slot,))
+    due = expiry+timedelta(seconds=15)
+    assert settle_due(dsn,due)["pending_gaps"]==1
+    PostgresStore(dsn).save("USD/CAD",Batch([Candle(slot,1.4,1.5,1.3,1.5)]),"historical",{})
+    assert settle_due(dsn,due)["settled"]==1
+    assert settle_due(dsn,due)["settled"]==0
+    metrics = summary(dsn)["metrics"][0]
+    assert metrics["forecasts"]==metrics["settled"]==metrics["directional_wins"]==1
+    assert metrics["hypothetical_net_units"]==pytest.approx(.8)
+    assert latest(dsn,["USD/CAD"])["predictions"][0]["result"]["status"]=="RESEARCH"
+
+
+def test_wait_cycle_has_no_forecast_and_missing_data_is_explicit(dsn):
+    from quantintel.live import record_cycle,summary,settle_due,wait_payload,GAP_GRACE
+    slot = START+5*STEP
+    published = slot+timedelta(seconds=60)
+    assert record_cycle(dsn,"USD/CAD",slot,published,None,wait_payload("USD/CAD","no model",published))
+    assert summary(dsn)["metrics"]==[]
+    slot += STEP
+    published += STEP
+    expiry = slot+STEP
+    result = {"symbol":"USD/CAD","source":"twelvedata","research_only":True,"status":"WAIT",
+              "decision_at":slot.isoformat(),"entry_price_proxy":1.4,
+              "policy":{"payout":.8,"edge":.03,"tie_return":0.},
+              "horizons":[{"minutes":5,"decision":"WAIT","expiry_at":expiry.isoformat(),
+                           "probabilities":{"DOWN":.33,"TIE":.34,"UP":.33}}]}
+    assert record_cycle(dsn,"USD/CAD",slot,published,"a"*64,result)
+    assert settle_due(dsn,expiry+GAP_GRACE)["missing_data"]==1
+    metrics = summary(dsn)["metrics"][0]
+    assert metrics["missing_data"]==1 and metrics["accuracy"] is None
+    assert metrics["hypothetical_net_units"] is None

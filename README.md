@@ -54,6 +54,10 @@ Use the [Phase 7 guide](docs/phase7-history.md) for quota planning, a pilot back
 
 Follow the [upgrade and recovery guide](docs/rate-limits.md) for the additive PostgreSQL migration, unified rolling limits, live priority, provider minute cooldowns, checkpoint resumption and bounded gap repair. Existing daily blocks are preserved.
 
+## Phase 8 — Live research predictions
+
+The [Phase 8 guide](docs/live-predictions.md) describes the optional read-only-artifact prediction service, explicit approved-model registration, scheduled WAIT/forecast cycles and exact-expiry outcome tracking without additional API credits. The service is inactive until enabled and will abstain without an eligible trained bundle.
+
 ## Research roadmap
 
 1. Historical data acquisition and quality checks

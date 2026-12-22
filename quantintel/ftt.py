@@ -11,7 +11,7 @@ import pandas as pd
 import psycopg
 
 from quantintel.ftt_features import (
-    CLASSES, FEATURE_COLUMNS, FEATURE_VERSION, HORIZONS, build_ftt_features, completed_candles,
+    CLASSES, FEATURE_COLUMNS, FEATURE_VERSION, HORIZONS, TIMEFRAMES, build_ftt_features, completed_candles,
 )
 from quantintel.ftt_model import fit_horizon, paper_choice, split_boundaries
 from quantintel.twelve_data import SYMBOLS, market_open
@@ -144,7 +144,10 @@ def score(bundle, frame, as_of, quality=None, require_live=True):
     result = {"symbol": symbol, "as_of": as_of.isoformat(), "status": "RESEARCH",
               "research_only": True, "source": SOURCE, "decision_at": decision_at.isoformat(),
               "entry_price_proxy": float(row.entry_price.iloc[0]), "regime": str(row.regime.iloc[0]),
-              "close_age_seconds": age, "horizons": [], "policy": bundle["policy"]}
+              "close_age_seconds": age, "horizons": [], "policy": bundle["policy"],
+              "market_context": {str(m): {key: float(row.iloc[0][f"m{m}_{key}"])
+                                            for key in ("adx","rsi","bb_width","atr_relative")}
+                                 for m in TIMEFRAMES}}
     for minutes in HORIZONS:
         model = bundle["models"].get(minutes)
         if not model or decision_at <= pd.Timestamp(model.evaluated_through):
@@ -156,6 +159,7 @@ def score(bundle, frame, as_of, quality=None, require_live=True):
             "minutes": minutes,
             "expiry_at": (decision_at+pd.Timedelta(minutes=minutes)).isoformat(),
             "probabilities": {label: float(p) for label, p in zip(CLASSES, probs, strict=True)},
+            "max_class_probability": float(max(probs)),
             **paper_choice(probs, **bundle["policy"]),
         })
     if all(h["decision"] == "WAIT" for h in result["horizons"]):
