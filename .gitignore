@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+
+# Local research data and fitted models
+data/
+artifacts/
+*.joblib

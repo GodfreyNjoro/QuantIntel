@@ -1,0 +1,6 @@
+-r requirements.txt
+scikit-learn>=1.5,<2
+joblib>=1.4,<2
+xgboost-cpu>=2.1,<4; platform_system == "Linux" and platform_machine == "x86_64"
+xgboost>=2.1,<4; platform_system != "Linux" or platform_machine != "x86_64"
+lightgbm>=4.5,<5

@@ -13,6 +13,7 @@ QuantIntel investigates whether volatility compression, market structure and soc
 - Causal feature engineering and triple-barrier research labels
 - Twelve Data five-minute historical and live collection with UTC normalization, durable API quotas, PostgreSQL checkpoints and quality reports
 - Complete 15M, 30M, 1H and 4H OHLC aggregation
+- Exact-expiry DOWN/TIE/UP labels for five durations, causal multi-timeframe features, XGBoost and LightGBM training, chronological purging, calibration and paper-only evaluation
 
 ## Getting started
 
@@ -36,6 +37,10 @@ The CSV must contain timestamp, open, high, low and close columns. Supply comple
 
 The fixed-expiry research feed now uses Twelve Data. Follow the [collection and deployment guide](docs/twelve-data.md) to configure credentials privately, run a historical backfill, and start scheduled live collection. The original historical research workflows are preserved.
 
+## Fixed-expiry prediction research
+
+See the [Phase 5 training and scoring guide](docs/ftt-prediction.md). Install optional ML dependencies with `python -m pip install -r requirements-ml.txt`. The command-line engine fits models and produces research-only probabilities from the stored feed; real-market training and performance validation are still pending.
+
 ## Research roadmap
 
 1. Historical data acquisition and quality checks
@@ -49,5 +54,5 @@ See [integration notes](docs/integrations.md) for Olymp Trade and TikTok access 
 
 ## Limitations
 
-The current release is a data foundation, not a validated trading strategy. The live feed collector is implemented; actual credentialed operation, model training, platform price alignment, execution and performance evaluation are pending. No real-money orders are supported.
+The current release is a data foundation, not a validated trading strategy. The live feed collector and research model pipeline are implemented. Actual credentialed operation, real-data model fitting, platform price alignment, and real-market performance evaluation are pending. No real-money orders are supported.
 
