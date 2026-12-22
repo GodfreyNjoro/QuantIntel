@@ -1,0 +1,32 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: quantintel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: quantintel
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./sql/twelve_data.sql:/docker-entrypoint-initdb.d/02-twelve-data.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quantintel -d quantintel"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+  collector:
+    build: .
+    environment:
+      DATABASE_URL: "host=db port=5432 dbname=quantintel user=quantintel"
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      TWELVE_DATA_API_KEY: ${TWELVE_DATA_API_KEY:?Set TWELVE_DATA_API_KEY in .env}
+      TWELVE_DATA_DAILY_LIMIT: ${TWELVE_DATA_DAILY_LIMIT:-800}
+      TWELVE_DATA_MINUTE_LIMIT: ${TWELVE_DATA_MINUTE_LIMIT:-8}
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["live"]
+    restart: unless-stopped
+volumes:
+  postgres_data:

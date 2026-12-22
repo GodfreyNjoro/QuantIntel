@@ -10,6 +10,9 @@ QuantIntel investigates whether volatility compression, market structure and soc
 - PostgreSQL storage with repeatable imports
 - Schema for timestamped social trend observations
 - Data validation tests
+- Causal feature engineering and triple-barrier research labels
+- Twelve Data five-minute historical and live collection with UTC normalization, durable API quotas, PostgreSQL checkpoints and quality reports
+- Complete 15M, 30M, 1H and 4H OHLC aggregation
 
 ## Getting started
 
@@ -29,6 +32,10 @@ python -m quantintel.ingest data/eurusd.csv --symbol EURUSD --source dukascopy -
 
 The CSV must contain timestamp, open, high, low and close columns. Supply completed candles with explicit UTC timestamps. Obtain data from an authorized provider; no historical dataset is bundled.
 
+## Twelve Data collection
+
+The fixed-expiry research feed now uses Twelve Data. Follow the [collection and deployment guide](docs/twelve-data.md) to configure credentials privately, run a historical backfill, and start scheduled live collection. The original historical research workflows are preserved.
+
 ## Research roadmap
 
 1. Historical data acquisition and quality checks
@@ -42,4 +49,5 @@ See [integration notes](docs/integrations.md) for Olymp Trade and TikTok access 
 
 ## Limitations
 
-The current release is a data foundation, not a validated trading strategy. Live feeds, model training, execution and performance evaluation are pending. No real-money orders are supported.
+The current release is a data foundation, not a validated trading strategy. The live feed collector is implemented; actual credentialed operation, model training, platform price alignment, execution and performance evaluation are pending. No real-money orders are supported.
+

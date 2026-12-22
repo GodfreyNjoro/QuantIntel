@@ -1,0 +1,82 @@
+"""Opt-in integration tests. Use a dedicated PostgreSQL test database."""
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from uuid import uuid4
+
+import psycopg
+from psycopg.conninfo import make_conninfo
+from psycopg import sql
+import pytest
+
+from quantintel.twelve_data import Batch, Candle, QuotaExceeded, STEP
+from quantintel.twelve_store import PostgresBudget, PostgresStore
+
+START = datetime(2025, 12, 1, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def dsn():
+    base = os.getenv("TEST_DATABASE_URL")
+    if not base:
+        pytest.skip("TEST_DATABASE_URL not configured")
+    schema = "qi_test_" + uuid4().hex
+    with psycopg.connect(base) as conn:
+        conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+    isolated = make_conninfo(base, options=f"-c search_path={schema}")
+    try:
+        with psycopg.connect(isolated) as conn:
+            for name in ("schema.sql", "twelve_data.sql"):
+                conn.execute((Path(__file__).parents[1] / "sql" / name).read_text())
+        yield isolated
+    finally:
+        with psycopg.connect(base) as conn:
+            conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+
+
+def test_postgres_credit_limits_and_reset(dsn):
+    now = [START]
+    def sleep(seconds):
+        now[0] += timedelta(seconds=seconds)
+    budget = PostgresBudget(dsn, daily=3, per_minute=2, clock=lambda: now[0], sleep=sleep)
+    budget.reserve()
+    budget.reserve()
+    budget.reserve()
+    assert now[0] == START+timedelta(minutes=1)
+    with pytest.raises(QuotaExceeded):
+        budget.reserve()
+    now[0] += timedelta(days=1)
+    budget.reserve()
+    budget.block_today()
+    with pytest.raises(QuotaExceeded):
+        budget.reserve()
+    now[0] += timedelta(days=1)
+    budget.reserve()
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT daily_used,minute_used,blocked FROM twelve_data_budget").fetchone() == (1, 1, False)
+
+
+def test_postgres_checkpoint_upsert_and_aggregation(dsn):
+    store = PostgresStore(dsn)
+    end, middle = START+3*STEP, START+2*STEP
+    assert store.checkpoint("USD/CAD", START, end) == START
+    candles = [Candle(START+i*STEP, 1, 2+i, .5, 1.5) for i in range(3)]
+    store.save("USD/CAD", Batch(candles[:2]), "historical", {}, (START,end,START,middle))
+    assert store.checkpoint("USD/CAD", START, end) == middle
+    store.save("USD/CAD", Batch(candles[2:]), "historical", {}, (START,end,middle,end))
+    store.save("USD/CAD", Batch(candles), "live", {})
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT count(*) FROM candles").fetchone() == (4,)
+        assert conn.execute("SELECT high FROM candles WHERE timeframe_minutes=15").fetchone() == (4.0,)
+        assert conn.execute("SELECT count(*) FROM twelve_data_quality").fetchone() == (3,)
+    assert store.checkpoint("USD/CAD", START, end) == end
+
+
+def test_checkpoint_rolls_back_on_bad_insert(dsn):
+    store = PostgresStore(dsn)
+    end = START+STEP
+    store.checkpoint("USD/CAD", START, end)
+    with pytest.raises(psycopg.errors.CheckViolation):
+        store.save("USD/CAD", Batch([Candle(START,-1,2,.5,1)]), "historical",
+                   {}, (START,end,START,end))
+    assert store.checkpoint("USD/CAD", START, end) == START
