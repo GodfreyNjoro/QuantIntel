@@ -14,6 +14,7 @@ QuantIntel investigates whether volatility compression, market structure and soc
 - Twelve Data five-minute historical and live collection with UTC normalization, durable API quotas, PostgreSQL checkpoints and quality reports
 - Complete 15M, 30M, 1H and 4H OHLC aggregation
 - Exact-expiry DOWN/TIE/UP labels for five durations, causal multi-timeframe features, XGBoost and LightGBM training, chronological purging, calibration and paper-only evaluation
+- Common-opportunity walk-forward model and duration comparisons, locked final holdout, payout sensitivity, drawdown, UTC-day bootstrap intervals and feature drift diagnostics
 
 ## Getting started
 
@@ -40,6 +41,10 @@ The fixed-expiry research feed now uses Twelve Data. Follow the [collection and 
 ## Fixed-expiry prediction research
 
 See the [Phase 5 training and scoring guide](docs/ftt-prediction.md). Install optional ML dependencies with `python -m pip install -r requirements-ml.txt`. The command-line engine fits models and produces research-only probabilities from the stored feed; real-market training and performance validation are still pending.
+
+## Walk-forward evaluation
+
+Use `python -m quantintel.backtest run --symbols USD/CAD` after acquiring enough history. The [Phase 6 guide](docs/walk-forward.md) explains the locked-holdout protocol, independent per-pair reports and forward drift diagnostics. All metrics require real historical input before market performance can be assessed.
 
 ## Research roadmap
 
