@@ -9,6 +9,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
       - ./sql/twelve_data.sql:/docker-entrypoint-initdb.d/02-twelve-data.sql:ro
+      - ./sql/rate_limits.sql:/docker-entrypoint-initdb.d/03-rate-limits.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U quantintel -d quantintel"]
       interval: 5s
@@ -23,6 +24,9 @@ services:
       TWELVE_DATA_API_KEY: ${TWELVE_DATA_API_KEY:?Set TWELVE_DATA_API_KEY in .env}
       TWELVE_DATA_DAILY_LIMIT: ${TWELVE_DATA_DAILY_LIMIT:-800}
       TWELVE_DATA_MINUTE_LIMIT: ${TWELVE_DATA_MINUTE_LIMIT:-8}
+      TWELVE_DATA_LIVE_START_HOUR: ${TWELVE_DATA_LIVE_START_HOUR:-6}
+      TWELVE_DATA_LIVE_END_HOUR: ${TWELVE_DATA_LIVE_END_HOUR:-18}
+      TWELVE_DATA_LIVE_PAIRS: ${TWELVE_DATA_LIVE_PAIRS:-5}
     depends_on:
       db:
         condition: service_healthy

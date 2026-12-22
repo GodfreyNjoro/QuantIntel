@@ -1,8 +1,10 @@
 """Twelve Data forex ingestion. All candle timestamps represent UTC opens."""
 import json
 import math
+import re
 import time
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -24,7 +26,43 @@ class ProviderError(RuntimeError):
 
 
 class QuotaExceeded(ProviderError):
-    pass
+    def __init__(self, message, resume_at=None):
+        super().__init__(message)
+        self.resume_at = resume_at
+
+
+class MinuteQuotaExceeded(QuotaExceeded):
+    """A temporary provider limit explicitly identified as minute-level."""
+    def __init__(self, cooldown_seconds=65, resume_at=None):
+        super().__init__("Provider minute credit limit reached; shared cooldown active", resume_at)
+        self.cooldown_seconds = cooldown_seconds
+
+
+def next_utc_day(now):
+    return (now.astimezone(UTC) + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def retry_after_seconds(value, now):
+    """Honor a valid HTTP Retry-After without echoing provider messages."""
+    try:
+        seconds = float(value)
+    except (ValueError, TypeError):
+        try:
+            seconds = (parsedate_to_datetime(value) - now).total_seconds()
+        except (ValueError, TypeError, OverflowError):
+            return 65
+    return max(65, min(math.ceil(seconds), 365*86400)) if math.isfinite(seconds) else 65
+
+
+def quota_error(message, now, retry_after=None):
+    """A generic 429 or daily wording remains a conservative day block."""
+    text = message.lower() if isinstance(message, str) else ""
+    daily = re.search(r"\b(daily|day|midnight|24[ -]?hour)\b", text)
+    minute = re.search(r"\b(current minute|per[ -]minute|minute[ -](?:limit|quota|credits?|cap)|minutely)\b", text)
+    if minute and not daily:
+        return MinuteQuotaExceeded(retry_after_seconds(retry_after, now))
+    return QuotaExceeded("Provider credit limit reached; daily or unspecified scope", next_utc_day(now))
+
 
 
 def utc_now():
@@ -75,11 +113,11 @@ class Batch:
     outside_session: int = 0
 
 
-def parse_response(payload, symbol, now, start=None, end=None):
+def parse_response(payload, symbol, now, start=None, end=None, retry_after=None):
     if payload.get("status") != "ok":
         code = str(payload.get("code", ""))
         if code == "429":
-            raise QuotaExceeded("Provider credit limit reached")
+            raise quota_error(payload.get("message"), now, retry_after)
         raise ProviderError("Provider rejected request" + (f" (HTTP {code})" if code.isdigit() else ""))
     meta = payload.get("meta", {})
     if meta.get("symbol") != symbol or meta.get("interval") != "5min":
@@ -145,6 +183,23 @@ def quality_report(batch, start=None, end=None, now=None):
     }
 
 
+def gap_ranges(timestamps, start, end):
+    """Yield contiguous missing conventional open-session ranges, end-exclusive."""
+    observed = set(timestamps)
+    first = None
+    cursor = start
+    while cursor < end:
+        if market_open(cursor) and cursor not in observed:
+            if first is None:
+                first = cursor
+        elif first is not None:
+            yield first, cursor
+            first = None
+        cursor += STEP
+    if first is not None:
+        yield first, cursor
+
+
 def aggregate_candles(candles, minutes):
     """Only produce full, contiguous higher-timeframe bars."""
     if minutes not in TIMEFRAMES:
@@ -189,23 +244,46 @@ class TwelveDataClient:
                       headers={"Authorization": "apikey " + self.token})
         for attempt in range(3):
             self.budget.reserve()
+            temporary = None
             try:
                 with self.request(req, timeout=30) as response:
                     payload = json.load(response)
+                    retry_after = (getattr(response, "headers", None) or {}).get("Retry-After")
                 if not isinstance(payload, dict):
                     raise ProviderError("Unexpected response format")
-                return parse_response(payload, symbol, self.clock(), start, end)
+                return parse_response(payload, symbol, self.clock(), start, end, retry_after)
+            except MinuteQuotaExceeded as exc:
+                temporary = exc
             except QuotaExceeded:
                 self.budget.block_today()
                 raise
             except HTTPError as exc:
                 if exc.code == 429:
-                    self.budget.block_today()
-                    raise QuotaExceeded("Provider credit limit reached") from None
-                if exc.code < 500:
+                    # HTTP 429 can carry a structured scope. Never include its
+                    # message, URL, request headers or raw payload in logs.
+                    try:
+                        body = json.loads(exc.read(8192))
+                        message = body.get("message") if isinstance(body, dict) else None
+                    except (ValueError, TypeError, AttributeError, OSError):
+                        message = None
+                    limit = quota_error(message, self.clock(),
+                                        exc.headers.get("Retry-After") if exc.headers else None)
+                    if isinstance(limit, MinuteQuotaExceeded):
+                        temporary = limit
+                    else:
+                        self.budget.block_today()
+                        raise limit from None
+                elif exc.code < 500:
                     raise ProviderError(f"HTTP {exc.code}; check account and permissions") from None
             except (URLError, TimeoutError, json.JSONDecodeError):
                 pass
+            if temporary is not None:
+                temporary.resume_at = self.budget.cooldown_for(temporary.cooldown_seconds)
+                # History may retry after the shared cooldown; live polling
+                # yields until the next scheduled cycle rather than chasing.
+                if start is None or attempt == 2:
+                    raise temporary from None
+                continue
             if attempt < 2:
                 self.sleep(2 ** attempt)
         raise ProviderError("Provider connection failed after three attempts")

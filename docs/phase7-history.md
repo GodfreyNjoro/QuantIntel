@@ -7,11 +7,18 @@ Dukascopy CSV import. It does not mix provider prices or invent historical bars.
 
 The locally verified Windows setup uses the existing PostgreSQL container and
 a private host binding. Keep the current `compose.override.yaml`, `.env` and
-Docker volume; no new schema migration is needed. The same commands apply on
+Docker volume. Phase 7 itself needs no migration; Phase 7.1 adds a separate
+[additive migration](rate-limits.md). The same commands apply on
 Linux/Oracle Cloud using the Linux Python executable and environment variables.
 The collector's Docker image must be rebuilt only if collector code changes.
 
 ## 1. Budget planning and pilot backfill
+
+**Phase 7.1 update:** Apply the [rate-limit migration](rate-limits.md) before
+starting upgraded collectors. The new historical policy reserves live credits,
+paces requests and defers during the live window. Use the new
+`--wait-for-budget` option to resume automatically after a deferred window or
+daily block; do not clear an existing block.
 
 From the project directory after pulling the update, activate the existing
 virtual environment. For host commands, set DATABASE_URL from the local private

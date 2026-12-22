@@ -7,7 +7,7 @@ one Twelve Data key. No real-money trading or prediction is implemented here.
 ## Local installation
 
 Use Python 3.11/3.12 and PostgreSQL. Install requirements, create a database and
-apply `sql/schema.sql` and `sql/twelve_data.sql` using psql. Copy
+apply `sql/schema.sql`, `sql/twelve_data.sql` and `sql/rate_limits.sql` using psql. Copy
 `.env.example` to a private .env file for Docker Compose. For the Python CLI,
 export the variables explicitly (it does not automatically load .env).
 Use a personal machine and network, not a workplace device.
@@ -22,6 +22,7 @@ $secret = Read-Host "Twelve Data key" -AsSecureString
 $env:TWELVE_DATA_API_KEY = [System.Net.NetworkCredential]::new("", $secret).Password
 psql "$env:DATABASE_URL" -f sql/schema.sql
 psql "$env:DATABASE_URL" -f sql/twelve_data.sql
+psql "$env:DATABASE_URL" -f sql/rate_limits.sql
 python -m quantintel.collect backfill --symbols USD/CAD --start 2025-12-01 --end 2025-12-05
 python -m quantintel.collect live --symbols USD/CAD --once
 ```
@@ -64,7 +65,11 @@ collector skips requests.
 Budget counters persist across restarts in PostgreSQL and coordinate processes
 sharing the same database and key. Defaults are 8 attempts per minute and 800
 attempts per UTC day. Each attempted request consumes one local credit.
-A provider 429 conservatively pauses new calls until the next UTC day.
+Phase 7.1 uses a shared rolling 60-second limit and historical pacing.
+Explicit minute-level 429s cause a temporary shared cooldown; ambiguous or
+daily 429s preserve the next-UTC-day block. Backfills defer during the live
+window and reserve scheduled live credits before it. See the
+[Phase 7.1 upgrade guide](rate-limits.md) before using an existing volume.
 Calls made elsewhere with the same API key are not included in this local ledger.
 Actual entitlement and usage must still be checked on the provider dashboard.
 
@@ -102,7 +107,7 @@ SELECT utc_day, daily_used, minute_used, blocked FROM twelve_data_budget;
 ## Docker Compose deployment
 
 Set POSTGRES_PASSWORD and TWELVE_DATA_API_KEY in your private .env file.
-For a fresh database, Compose initializes both SQL scripts automatically.
+For a fresh database, Compose initializes all three SQL scripts automatically.
 
 ```bash
 docker compose up -d db

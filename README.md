@@ -50,6 +50,10 @@ Use `python -m quantintel.backtest run --symbols USD/CAD` after acquiring enough
 
 Use the [Phase 7 guide](docs/phase7-history.md) for quota planning, a pilot backfill, coverage/feature readiness reporting, separate authorized Dukascopy imports and the existing walk-forward validation workflow. Actual market-data population and fitting must run with your private local or cloud database.
 
+## Phase 7.1 — Rate-limit management
+
+Follow the [upgrade and recovery guide](docs/rate-limits.md) for the additive PostgreSQL migration, unified rolling limits, live priority, provider minute cooldowns, checkpoint resumption and bounded gap repair. Existing daily blocks are preserved.
+
 ## Research roadmap
 
 1. Historical data acquisition and quality checks

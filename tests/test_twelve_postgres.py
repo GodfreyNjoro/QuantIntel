@@ -28,6 +28,8 @@ def dsn():
         with psycopg.connect(isolated) as conn:
             for name in ("schema.sql", "twelve_data.sql"):
                 conn.execute((Path(__file__).parents[1] / "sql" / name).read_text())
+        with psycopg.connect(isolated, autocommit=True) as conn:
+            conn.execute((Path(__file__).parents[1] / "sql" / "rate_limits.sql").read_text())
         yield isolated
     finally:
         with psycopg.connect(base) as conn:
@@ -99,3 +101,57 @@ def test_phase7_import_source_isolation_idempotence_and_rollback(dsn):
     result = audit(dsn, ["USD/CAD"], START, START + 4*STEP)["pairs"][0]
     assert result["feed_comparison"]["matched_candle_opens"] == 3
     assert result["twelvedata"]["candles"] == result["dukascopy"]["candles"] == 3
+
+
+def test_shared_rolling_window_across_midnight_and_cooldown(dsn):
+    now = [START-timedelta(seconds=1)]
+    def sleep(seconds):
+        now[0] += timedelta(seconds=seconds)
+    live = PostgresBudget(dsn, per_minute=2, clock=lambda:now[0], sleep=sleep)
+    history = PostgresBudget(dsn, per_minute=2, clock=lambda:now[0], sleep=sleep)
+    live.reserve()
+    now[0] = START
+    history.reserve()
+    history.reserve()
+    assert now[0] == START+timedelta(seconds=59)
+    until = history.cooldown_for(65)
+    live.reserve()
+    assert now[0] >= until
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT daily_used,blocked FROM twelve_data_budget").fetchone() == (3,False)
+
+
+def test_rate_migration_preserves_existing_block(dsn):
+    # Emulate the old schema state before the additive upgrade.
+    with psycopg.connect(dsn) as conn:
+        conn.execute("DELETE FROM twelve_data_rate_state")
+        conn.execute("INSERT INTO twelve_data_budget VALUES (1,%s,%s,61,8,true)",(START.date(),START))
+    migration = (Path(__file__).parents[1] / "sql" / "rate_limits.sql").read_text()
+    with psycopg.connect(dsn,autocommit=True) as conn:
+        conn.execute(migration)
+        conn.execute(migration)
+        assert conn.execute("SELECT daily_used,blocked FROM twelve_data_budget").fetchone() == (61,True)
+        assert conn.execute("SELECT cooldown_until FROM twelve_data_rate_state").fetchone() == (START+timedelta(minutes=2),)
+    now = [START]
+    budget = PostgresBudget(dsn,clock=lambda:now[0])
+    with pytest.raises(QuotaExceeded):
+        budget.reserve()
+    now[0] += timedelta(days=1)
+    budget.reserve()
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT daily_used,blocked FROM twelve_data_budget").fetchone() == (1,False)
+
+
+def test_historical_reservation_respects_live_priority(dsn):
+    from quantintel.twelve_store import BackfillSchedule
+    now = [START+timedelta(hours=7)]
+    budget = PostgresBudget(dsn,clock=lambda:now[0],backfill_schedule=BackfillSchedule())
+    with pytest.raises(QuotaExceeded) as exc:
+        budget.reserve()
+    assert exc.value.resume_at == START+timedelta(hours=18)
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT count(*) FROM twelve_data_budget").fetchone() == (0,)
+    now[0] = START+timedelta(hours=18)
+    budget.reserve()
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT daily_used FROM twelve_data_budget").fetchone() == (1,)
