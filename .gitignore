@@ -231,3 +231,13 @@ artifacts/
 # Machine-specific Compose overrides (keep local bindings and settings private)
 compose.override.yaml
 compose.override.yml
+
+# Operational state, credentials and backup archives (default location is outside repo)
+.quantintel-ops/
+operations.sqlite*
+telegram.json
+telegram.tmp
+telegram-*.tmp
+backups/
+database.dump
+*-process.log

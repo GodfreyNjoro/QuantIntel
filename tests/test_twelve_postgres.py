@@ -443,3 +443,21 @@ def test_prospective_publication_idempotence_and_maturity(dsn,monkeypatch,tmp_pa
     report=p.summary(dsn,"original","USD/CAD")
     assert all(g["mature"] and g["resolved"]==1 for g in report["groups"])
     assert all(g["metrics"]["minimum_support_met"] is False for g in report["groups"])
+
+
+def test_operations_observes_live_data_and_heartbeat_without_outcomes(dsn):
+    from quantintel.operations import read_health, health_flags
+    from quantintel.twelve_data import floor_time
+    with psycopg.connect(dsn) as conn:
+        now=conn.execute("SELECT clock_timestamp()").fetchone()[0]
+        slot=floor_time(now)
+        conn.execute("DROP TABLE range_prospective_outcomes")
+        conn.execute("""INSERT INTO range_capture_state(run_id,symbol,observed_at,status,reason)
+            VALUES ('original','USD/CAD',%s,'WAIT','No eligible event')""",(now,))
+    PostgresStore(dsn).save("USD/CAD",Batch([Candle(slot-STEP,1.4,1.42,1.39,1.41)]),"live",
+                            {"ready_for_research":True,"fresh":True})
+    result=read_health(dsn,"original","USD/CAD")
+    assert result["latest"]==slot
+    assert result["capture"]["status"]=="WAIT"
+    assert result["forecasts"]==[] and result["daily"]==0
+    assert not health_flags(result,800)["recorder_stale"]

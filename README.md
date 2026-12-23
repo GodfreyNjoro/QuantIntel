@@ -78,6 +78,10 @@ The [continuous collection guide](docs/continuous-prospective.md) introduces an 
 
 The [revision management guide](docs/revision-management.md) documents immutable candle revision audits, a versioned live quality policy, accurate collector logging and separate dashboard freshness and consistency indicators. The policy allows earlier candle revisions to be logged without overwriting observations or disabling an otherwise valid current candle. A newest-candle conflict still blocks forecasts. No new database migration, additional data feed, API credits or model retraining are required.
 
+## Phase 7.8 — Operational reliability and notifications
+
+The [operations guide](docs/operations.md) adds an independent health monitor, opt-in Telegram notices for actual recorded research estimates, daily operational summaries, verified PostgreSQL and frozen-run backups, and optional Windows logon supervision. It uses the existing Twelve Data collector and prospective ledger, with no additional market-data requests or changes to the original study. The monitor can use native PostgreSQL backup tools on a future cloud host.
+
 ## Phase 8 — Live research predictions
 
 The [Phase 8 guide](docs/live-predictions.md) describes the optional read-only-artifact prediction service, explicit approved-model registration, scheduled WAIT/forecast cycles and exact-expiry outcome tracking without additional API credits. The service is inactive until enabled and will abstain without an eligible trained bundle.

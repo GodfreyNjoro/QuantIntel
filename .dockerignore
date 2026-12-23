@@ -8,3 +8,11 @@ data
 *.pyc
 artifacts
 *.joblib
+.quantintel-ops
+operations.sqlite*
+telegram.json
+telegram.tmp
+telegram-*.tmp
+backups
+*.dump
+*-process.log
