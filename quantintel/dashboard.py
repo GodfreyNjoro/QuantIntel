@@ -15,7 +15,7 @@ import joblib
 import pandas as pd
 import psycopg
 
-from quantintel import ranges
+from quantintel import ranges, prospective
 from quantintel.adaptive import fingerprint, forward_coverage, grid, utc
 from quantintel.events import MAX_HORIZON, cooldown_indices
 from quantintel.ftt import now_utc
@@ -190,7 +190,8 @@ def task_status(task, lock, folder, candles, sampled, row, data, as_of):
            "forward_start": stamp(start), "forward_end": stamp(end), "elapsed_fraction": float(fraction),
            "coverage": coverage, "minimum_coverage": lock["minimum_coverage"],
            "forward_state": "awaiting_start" if as_of < start else "collecting" if as_of < end else "mature",
-           "history_verified": False, "artifact_verified": False, "drift": None}
+           "history_verified": False, "artifact_verified": False, "drift": None,
+           "lock_sha256": prospective.lock_hash(lock), "artifact_sha256": lock["artifact_sha256"]}
     if fingerprint(old) != lock["history_sha256"]:
         out["reason"] = "Locked development history changed or is missing"
         return out
@@ -223,12 +224,16 @@ def task_status(task, lock, folder, candles, sampled, row, data, as_of):
     elif row.decision_at != as_of.floor("5min") or row.decision_at+pd.Timedelta(minutes=MAX_HORIZON) >= end:
         out["reason"] = "Decision not in the eligible current forward slot"
     else:
-        p = float(ranges.predict_binary(bundle["model"], row.to_frame().T.astype({c: float for c in ranges.COLUMNS}))[0])
+        features = row.to_frame().T.astype({c: float for c in ranges.COLUMNS})
+        p = float(ranges.predict_binary(bundle["model"], features)[0])
         if not math.isfinite(p) or not 0 <= p <= 1:
             raise ValueError("Invalid calibrated probability")
         out.update(status="RESEARCH", reason="Current sampled event; independent binary estimate",
                    probability=p, decision_at=stamp(row.decision_at),
                    horizon_end=stamp(row.decision_at+pd.Timedelta(minutes=minutes)))
+        if "benchmarks" in bundle:
+            out["benchmarks"] = {k: prospective.probability(v[0])
+                                 for k,v in ranges.benchmark_predictions(bundle["benchmarks"],features).items()}
     return out
 
 
@@ -281,7 +286,9 @@ def snapshot(symbol, directory=None, clock=now_utc, reader=read_database, featur
     result.update(data=data, budget=budget, candles=chart_rows(candles))
     row, sampled = None, pd.DataFrame(columns=["decision_at"])
     if len(candles) >= 25:
-        last, sampled = (feature_cache if feature_cache is not None else FeatureCache()).read(candles)
+        cache = feature_cache if feature_cache is not None else FeatureCache()
+        last, sampled = cache.read(candles)
+        result["input_sha256"] = cache.key
         row = last if len(sampled) and sampled.decision_at.iloc[-1] == last.decision_at else None
         # Rolling market context is distinct from a locked model event.
         result["market"] = {"regime": str(last.regime) if last.ready else "warming up",
@@ -346,6 +353,12 @@ def expire(result, now):
         for task in result["tasks"].values():
             if task.get("probability") is not None:
                 task.update(status="WAIT", probability=None, reason="Current decision window expired")
+    ledger=result.get("prospective",{})
+    capture=ledger.get("capture")
+    if capture and capture.get("observed_at"):
+        capture["active"]=pd.Timedelta(0)<=now-utc(capture["observed_at"])<=MAX_AGE
+    if "alerts" in result:
+        result["alerts"]=operational_alerts(result,result.get("record_enabled",False))
     return result
 
 
@@ -356,9 +369,41 @@ def unavailable(symbol):
             "market": {}, "development": {}, "coherent": True}
 
 
+def withhold_unrecorded(result, reason):
+    result.update(status="WAIT",reason=reason)
+    for task in result["tasks"].values():
+        if task.get("probability") is not None:
+            task.update(status="WAIT",probability=None,reason=reason)
+
+
+def operational_alerts(result, record_enabled):
+    alerts=[]
+    data,budget=result.get("data",{}),result.get("budget",{})
+    if data.get("market_open") and (data.get("age_seconds") is None or data["age_seconds"]>360):
+        alerts.append("Market feed overdue by more than one five-minute slot; inspect collector")
+    if data.get("fresh") and not data.get("quality_ready"):
+        alerts.append("Current collector quality gate failed")
+    if budget.get("blocked"):
+        alerts.append("Provider quota blocked; await UTC reset")
+    elif budget.get("daily_limit") and budget.get("daily_used",0)>=budget["daily_limit"]-32:
+        alerts.append("Local daily credit allowance nearly exhausted")
+    if budget.get("cooldown_until"):
+        alerts.append("Provider minute cooldown active")
+    ledger=result.get("prospective",{})
+    if record_enabled and ledger.get("error"):
+        alerts.append("Prospective ledger unavailable; unrecorded estimates withheld")
+    elif record_enabled and not (ledger.get("capture") or {}).get("active"):
+        alerts.append("Prospective recorder heartbeat unavailable or stale")
+    if ledger.get("recovery",{} ) and ledger["recovery"]["status"] in ("error","partial"):
+        alerts.append("Last gap-recovery window incomplete; delayed retry")
+    return alerts
+
+
 class Monitor:
-    def __init__(self, symbol, directory, interval):
+    def __init__(self, symbol, directory, interval, record=False):
         self.symbol, self.directory, self.interval = symbol, directory, interval
+        self.record = record
+        self.last_alerts = []
         self.latest = unavailable(symbol)
         self.feature_cache = FeatureCache()
         self.stop = threading.Event()
@@ -366,11 +411,38 @@ class Monitor:
     def run(self):
         while not self.stop.is_set():
             try:
-                self.latest = snapshot(self.symbol, self.directory, feature_cache=self.feature_cache)
+                result = snapshot(self.symbol, self.directory, feature_cache=self.feature_cache)
+                capture_error = False
+                if self.record:
+                    try:
+                        publication = prospective.record_snapshot(os.environ["DATABASE_URL"],result)
+                        if publication["inserted"]:
+                            LOG.info("Recorded %s new independent research estimate(s)",publication["inserted"])
+                        if result["status"]=="RESEARCH" and not publication["accepted"]:
+                            withhold_unrecorded(result,publication["reason"])
+                    except Exception as exc:
+                        LOG.warning("Prospective publication unavailable (%s)",type(exc).__name__)
+                        withhold_unrecorded(result,"Prospective ledger unavailable; no unrecorded estimates")
+                        capture_error=True
+                try:
+                    result["prospective"] = prospective.summary(os.environ["DATABASE_URL"],result["run"],self.symbol)
+                    if capture_error:
+                        result["prospective"]["error"] = True
+                except Exception:
+                    result["prospective"] = {"error":True}
+                result["record_enabled"] = self.record
+                result["alerts"] = operational_alerts(result,self.record)
+                if result["alerts"]!=self.last_alerts:
+                    for alert in result["alerts"]:
+                        LOG.warning("%s",alert)
+                    self.last_alerts=result["alerts"]
+                self.latest = expire(result,now_utc())
             except Exception as exc:
                 LOG.warning("Dashboard refresh unavailable (%s)", type(exc).__name__)
                 self.latest = unavailable(self.symbol)
                 self.latest["reason"] = "Database or candle validation failed; check local configuration"
+                self.latest["record_enabled"] = self.record
+                self.latest["alerts"] = [self.latest["reason"]]
             self.stop.wait(self.interval)
 
     def read(self):
@@ -419,11 +491,15 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--bind", choices=("127.0.0.1", "0.0.0.0"), default="127.0.0.1")
     parser.add_argument("--interval", type=int, default=30, help="Seconds between background database snapshots")
+    parser.add_argument("--record", action="store_true", default=os.getenv("QUANTINTEL_RECORD_FORECASTS")=="1",
+                        help="Opt-in background prospective publication ledger (requires migration and --run)")
     args = parser.parse_args()
+    if args.record and args.run is None:
+        parser.error("Recording requires the explicit original Phase 7.5 run")
     if not 15 <= args.interval <= 60 or not 1024 <= args.port <= 65535:
         parser.error("Require interval 15–60 seconds and unprivileged port")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    monitor = Monitor(args.symbol, args.run, args.interval)
+    monitor = Monitor(args.symbol, args.run, args.interval, args.record)
     server = ThreadingHTTPServer((args.bind, args.port), handler(monitor))
     worker = threading.Thread(target=monitor.run, daemon=True)
     worker.start()

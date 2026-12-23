@@ -127,6 +127,47 @@ function updateStatus() {
   const key = [s.as_of, s.served_at, current, connected].join("|");
   if (key !== modelRenderKey) { modelRenderKey = key; renderModels(); }
 }
+function renderLedger() {
+  const ledger = state?.prospective || {}, capture = ledger.capture || {}, recovery = ledger.recovery || {};
+  const groups = ledger.groups || [], recent = ledger.recent || [];
+  const label = ledger.error ? "Ledger unavailable" : state?.record_enabled ? (capture.active ? "Recorder active" : "Waiting for heartbeat") : "Recorder off";
+  pill("capture-status",label,ledger.error ? "bad" : state?.record_enabled && capture.active ? "good" : "neutral");
+  put("published-count",ledger.published == null ? dash : String(ledger.published));
+  const taskList = $("published-tasks");taskList.replaceChildren();
+  for(const group of groups) taskList.append(detail(tasks[group.task]?.[0] || group.task,String(group.published)));
+  put("capture-time",utc(capture.observed_at));
+  put("capture-note",ledger.error ? "Check the Phase 7.7 migration and database connection." :
+      capture.reason || "Start with --record to capture current events.");
+  put("recovered-count",ledger.recovery_today?.inserted == null ? dash : String(ledger.recovery_today.inserted));
+  put("recovery-windows",ledger.recovery_today?.windows == null ? dash : String(ledger.recovery_today.windows));
+  put("recovery-status",recovery.status ? pretty(recovery.status)+" · "+timeOnly(recovery.attempted_at) : dash);
+  const body=$("ledger-rows");body.replaceChildren();
+  for(const item of recent){
+    const row=node("tr");
+    for(const value of [utc(item.decision_at),utc(item.published_at),tasks[item.task]?.[0]||item.task,item.minutes+" min",pct(item.probability)])
+      row.append(node("td","",value));
+    body.append(row);
+  }
+  $("ledger-empty").hidden=recent.length>0;
+  put("ledger-empty",ledger.error ? "Ledger unavailable." : "No eligible estimates recorded yet. WAIT is expected until a qualifying event.");
+  const results=$("ledger-results");results.replaceChildren();
+  for(const group of groups.filter(g=>g.mature)){
+    const section=node("div","notice");
+    section.append(node("h3","", (tasks[group.task]?.[0]||group.task)+" · post-end published-only results"));
+    section.append(detail("Resolved / recorded",group.resolved+" / "+group.published));
+    if(group.metrics){
+      section.append(detail("Accuracy",pct(group.metrics.model.accuracy)),detail("Log-loss skill",pct(group.metrics.log_loss_skill)),
+        detail("Scored samples",String(group.metrics.scored_rows)),
+        node("p","helper",group.metrics.minimum_support_met ?
+          "Descriptive results only; separate Phase 7.5 formal evaluation is required." :
+          "Insufficient descriptive sample support; do not infer validation success."));
+    } else section.append(node("p","helper","Run the explicit post-end settlement command to score complete paths."));
+    results.append(section);
+  }
+  const alerts=$("operational-alerts");alerts.replaceChildren();
+  for(const a of (state?.alerts||[])) alerts.append(node("div","",a));
+  if(!alerts.children.length) alerts.textContent=state ? "No operational alerts in latest snapshot." : "Waiting for data health snapshot.";
+}
 function render() {
   const s = state || {}, m = s.market || {}, d = s.data || {}, b = s.budget || {};
   put("pair",s.symbol || dash);
@@ -146,7 +187,7 @@ function render() {
   $("minute-bar").max=b.minute_limit || 8; $("minute-bar").value=b.rolling_used || 0;
   put("reset",utc(b.reset_at)); put("blocked",b.blocked===undefined ? dash : b.blocked ? "Provider blocked" : b.daily_used>=b.daily_limit ? "Exhausted" : "Not blocked");
   put("rate-cooldown", b.cooldown_until ? utc(b.cooldown_until) : b.rolling_used==null ? dash : "None");
-  renderForward(); updateStatus(); draw();
+  renderForward(); renderLedger(); updateStatus(); draw();
 }
 const canvas = $("candles");
 const ctx = canvas.getContext("2d");

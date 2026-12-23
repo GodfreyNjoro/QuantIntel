@@ -1,0 +1,11 @@
+# Opt-in replacement of the existing collector (not a second collector).
+# Include the existing local compose.override.yaml when using this file.
+services:
+  collector:
+    entrypoint: ["python", "-m", "quantintel.continuous"]
+    command: ["--symbol", "USD/CAD"]
+    environment:
+      QUANTINTEL_RECOVERY_START: ${QUANTINTEL_RECOVERY_START:?Set original Phase 7.5 development cutoff}
+      TWELVE_DATA_LIVE_START_HOUR: "0"
+      TWELVE_DATA_LIVE_END_HOUR: "24"
+      TWELVE_DATA_LIVE_PAIRS: "1"

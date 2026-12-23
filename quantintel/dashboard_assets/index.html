@@ -15,9 +15,10 @@
       <a href="#overview" class="nav-link active"><span class="nav-dot"></span> Market overview</a>
       <a href="#models" class="nav-link"><span class="nav-dot"></span> Research models</a>
       <a href="#forward" class="nav-link"><span class="nav-dot"></span> Forward validation</a>
+      <a href="#ledger" class="nav-link"><span class="nav-dot"></span> Forecast history</a>
       <a href="#health" class="nav-link"><span class="nav-dot"></span> Data health</a>
     </nav>
-    <div class="sidebar-bottom"><div class="source-mark"><span class="live-dot"></span> Twelve Data</div><span>PostgreSQL · 5-minute OHLC</span><span class="version">Phase 7.6 · Research only</span></div>
+    <div class="sidebar-bottom"><div class="source-mark"><span class="live-dot"></span> Twelve Data</div><span>PostgreSQL · 5-minute OHLC</span><span class="version">Phase 7.7 · Research only</span></div>
   </aside>
   <main id="overview">
     <header class="topbar">
@@ -61,8 +62,23 @@
       <div class="section-heading"><div><h2>Forward validation</h2><p>Frozen schedule, data coverage and feature distribution monitoring</p></div></div>
       <div id="forward-grid" class="forward-grid"></div>
     </section>
+    <section id="ledger" class="section">
+      <div class="section-heading"><div><h2>Forecast history</h2><p>Actual timestamped research estimates · outcomes embargoed until the locked end</p></div><span id="capture-status" class="pill neutral">Recorder off</span></div>
+      <div class="health-grid">
+        <article class="panel"><h3>Recorded estimates</h3><div class="health-number" id="published-count">—</div><div id="published-tasks"></div></article>
+        <article class="panel"><h3>Publication monitor</h3><div class="detail"><span>Recorder heartbeat</span><strong id="capture-time">—</strong></div><p id="capture-note" class="helper">Start with --record to capture current events.</p></article>
+        <article class="panel"><h3>Gap recovery today</h3><div class="health-number" id="recovered-count">—</div><div class="detail"><span>Recovery windows</span><strong id="recovery-windows">—</strong></div><div class="detail"><span>Latest attempt</span><strong id="recovery-status">—</strong></div></article>
+      </div>
+      <article class="panel ledger-panel">
+        <h3>Recent publications</h3>
+        <div class="ledger-scroll"><table class="ledger-table"><thead><tr><th scope="col">Decision (UTC)</th><th scope="col">Published (UTC)</th><th scope="col">Research target</th><th scope="col">Horizon</th><th scope="col">Probability</th></tr></thead><tbody id="ledger-rows"></tbody></table></div>
+        <p class="helper" id="ledger-empty">No eligible estimates recorded yet. WAIT is expected until a qualifying event.</p>
+        <div id="ledger-results"></div>
+      </article>
+    </section>
     <section id="health" class="section">
       <div class="section-heading"><div><h2>Data health</h2><p>Collector quality and shared PostgreSQL credit ledger</p></div></div>
+      <div class="notice" id="operational-alerts" role="status">Waiting for data health snapshot.</div>
       <div class="health-grid">
         <article class="panel"><h3>Market feed</h3><div class="detail"><span>Latest close age</span><strong id="age">—</strong></div><div class="detail"><span>Conventional FX session</span><strong id="session">—</strong></div><div class="detail"><span>Collector quality ready</span><strong id="quality">—</strong></div><div class="detail"><span>Current candle fresh</span><strong id="fresh">—</strong></div></article>
         <article class="panel"><h3>Daily requests</h3><div class="health-number" id="daily">—</div><progress id="daily-bar" value="0" max="800"></progress><div class="detail"><span>UTC reset</span><strong id="reset">—</strong></div><div class="detail"><span>Budget status</span><strong id="blocked">—</strong></div></article>

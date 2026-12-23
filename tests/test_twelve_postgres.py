@@ -35,7 +35,7 @@ def dsn():
             for name in ("schema.sql", "twelve_data.sql"):
                 conn.execute((Path(__file__).parents[1] / "sql" / name).read_text())
         with psycopg.connect(isolated, autocommit=True) as conn:
-            for name in ("rate_limits.sql","live_predictions.sql"):
+            for name in ("rate_limits.sql","live_predictions.sql","range_prospective.sql"):
                 conn.execute((Path(__file__).parents[1] / "sql" / name).read_text())
         yield RedactedDSN(isolated)
     finally:
@@ -253,3 +253,60 @@ def test_dashboard_read_only_source_budget_and_quality(dsn, monkeypatch):
     with psycopg.connect(dsn) as conn:
         assert conn.execute("SELECT count(*) FROM candles").fetchone()==before
         assert conn.execute("SELECT daily_used FROM twelve_data_budget").fetchone()==(7,)
+
+def test_continuous_insert_only_and_recovery_retry(dsn):
+    from quantintel.continuous import ContinuousStore
+    old=PostgresStore(dsn)
+    old.save("USD/CAD",Batch([Candle(START,1.4,1.42,1.39,1.41),
+                             Candle(START+STEP,1.4,1.42,1.39,1.41)]),"historical",{})
+    store=ContinuousStore(dsn,START+STEP)
+    changed=[Candle(START,1.5,1.52,1.49,1.51),Candle(START+STEP,1.5,1.52,1.49,1.51),
+             Candle(START+3*STEP,1.4,1.42,1.39,1.41)]
+    assert store.save("USD/CAD",Batch(changed),"live",{"ready_for_research":True})==1
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT close FROM candles WHERE timeframe_minutes=5 ORDER BY candle_time").fetchall()==[(1.41,)]*3
+        q=conn.execute("SELECT report FROM twelve_data_quality WHERE kind='live'").fetchone()[0]
+        assert q["conflicting_existing_candles"]==1 and q["ready_for_research"] is False
+    now=START+timedelta(hours=4)
+    claim=store.claim_recovery("USD/CAD",START+4*STEP,now)
+    assert claim[1:]==(START+2*STEP,START+3*STEP)
+    store.finish_recovery(claim[0],"partial",0,now)
+    assert store.claim_recovery("USD/CAD",START+4*STEP,now+STEP) is None
+    assert store.claim_recovery("USD/CAD",START+4*STEP,now+timedelta(days=1)) is not None
+
+
+def test_prospective_publication_idempotence_and_maturity(dsn,monkeypatch,tmp_path):
+    pytest.importorskip("sklearn")
+    from quantintel import prospective as p, dashboard as d
+    from test_prospective import snapshot,DECISION,NOW,END
+    s=snapshot()
+    run=tmp_path/"original"
+    locks={}
+    for task in ("persistence","breakout"):
+        lock={"artifact_sha256":s["tasks"][task]["artifact_sha256"],
+              "selection":{"task":task,"minutes":45},"forward_start":DECISION.isoformat(),
+              "forward_end_exclusive":END.isoformat()}
+        locks[task]=(lock,run)
+        s["tasks"][task]["lock_sha256"]=p.lock_hash(lock)
+    monkeypatch.setattr(d,"read_report",lambda *_:{})
+    monkeypatch.setattr(d,"lock_specs",lambda *_:(locks,{}))
+    monkeypatch.setattr(p,"database_now",lambda _:NOW.to_pydatetime())
+    initial=Candle((DECISION-STEP).to_pydatetime(),1.4,1.41,1.39,1.4)
+    PostgresStore(dsn).save("USD/CAD",Batch([initial]),"live",{"fresh":True,"ready_for_research":True})
+    with psycopg.connect(dsn) as conn:
+        conn.execute("UPDATE twelve_data_quality SET observed_at=%s",(NOW.to_pydatetime(),))
+    assert p.record_snapshot(dsn,s)["inserted"]==2
+    assert p.record_snapshot(dsn,s)["inserted"]==0
+    assert p.summary(dsn,"original","USD/CAD")["published"]==2
+    with pytest.raises(ValueError,match="not mature"):p.settle(dsn,run,"USD/CAD")
+    s["input_sha256"]="f"*64
+    assert not p.record_snapshot(dsn,s)["accepted"]
+    # Supply a fully observed future path only for the explicit mature test.
+    future=[Candle((DECISION+i*STEP).to_pydatetime(),1.4,1.405,1.395,1.4) for i in range(12)]
+    PostgresStore(dsn).save("USD/CAD",Batch(future),"historical",{})
+    monkeypatch.setattr(p,"database_now",lambda _:END.to_pydatetime())
+    assert p.settle(dsn,run,"USD/CAD")["settled"]==2
+    assert p.settle(dsn,run,"USD/CAD")["settled"]==0
+    report=p.summary(dsn,"original","USD/CAD")
+    assert all(g["mature"] and g["resolved"]==1 for g in report["groups"])
+    assert all(g["metrics"]["minimum_support_met"] is False for g in report["groups"])

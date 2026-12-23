@@ -11,6 +11,7 @@ services:
       - ./sql/twelve_data.sql:/docker-entrypoint-initdb.d/02-twelve-data.sql:ro
       - ./sql/rate_limits.sql:/docker-entrypoint-initdb.d/03-rate-limits.sql:ro
       - ./sql/live_predictions.sql:/docker-entrypoint-initdb.d/04-live-predictions.sql:ro
+      - ./sql/range_prospective.sql:/docker-entrypoint-initdb.d/05-range-prospective.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U quantintel -d quantintel"]
       interval: 5s
@@ -60,6 +61,7 @@ services:
       DATABASE_URL: "host=db port=5432 dbname=quantintel user=quantintel"
       PGPASSWORD: ${POSTGRES_PASSWORD}
       QUANTINTEL_RANGE_RUN: ${QUANTINTEL_RANGE_RUN:-}
+      QUANTINTEL_RECORD_FORECASTS: ${QUANTINTEL_RECORD_FORECASTS:-0}
       TWELVE_DATA_DAILY_LIMIT: ${TWELVE_DATA_DAILY_LIMIT:-800}
       TWELVE_DATA_MINUTE_LIMIT: ${TWELVE_DATA_MINUTE_LIMIT:-8}
     ports:

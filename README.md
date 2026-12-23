@@ -70,6 +70,10 @@ The [range intelligence guide](docs/range-intelligence.md) describes dedicated b
 
 The [dashboard guide](docs/market-dashboard.md) introduces a local, read-only market monitor for completed Twelve Data candles, rolling consolidation ranges, independent frozen Phase 7.5 probabilities, quota/quality status and forward-test coverage. The dashboard cannot register, retrain or evaluate a model, and only displays estimates for fresh, cooldown-eligible decision slots. The original forward locks and evaluation protocol are unchanged.
 
+## Phase 7.7 — Continuous collection and prospective forecast tracking
+
+The [continuous collection guide](docs/continuous-prospective.md) introduces an opt-in single-pair 24-hour collector, bounded quota-aware insert-only gap recovery, timestamped independent forecast publication and post-end outcome tracking. The dashboard shows publication history, recovery progress and operational alerts. The original Phase 7.5 locks and formal evaluation are unchanged; the new ledger is separate and never replays missed live forecasts.
+
 ## Phase 8 — Live research predictions
 
 The [Phase 8 guide](docs/live-predictions.md) describes the optional read-only-artifact prediction service, explicit approved-model registration, scheduled WAIT/forecast cycles and exact-expiry outcome tracking without additional API credits. The service is inactive until enabled and will abstain without an eligible trained bundle.

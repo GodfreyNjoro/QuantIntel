@@ -1,5 +1,7 @@
 # Phase 7.6 — Market intelligence dashboard
 
+Phase 7.7 adds optional prospective recording and continuous collection; see the [upgrade guide](continuous-prospective.md). This guide describes the original read-only mode (the default without `--record`).
+
 Phase 7.6 is a small, local-first, read-only web application. It uses the
 existing Twelve Data PostgreSQL schema and the **original** Phase 7.5 run
 directory; no schema migration, API call, new model fit, trading action,
