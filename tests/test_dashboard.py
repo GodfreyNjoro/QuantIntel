@@ -244,3 +244,24 @@ def test_feature_cache_reuses_only_identical_full_history(monkeypatch):
     assert len(calls) == 2
     cache.read(frame.iloc[:-1])
     assert len(calls) == 3
+
+def test_revision_diagnostics_do_not_confuse_feed_freshness_and_quality(tmp_path,features):
+    frame=controlled()
+    path=frozen(tmp_path,frame)
+    quality=live_quality(frame)
+    quality[1].update(quality_policy="immutable-latest-v2",
+                      quality_gate_reason="prior_revisions_preserved",
+                      prior_conflicting_existing_candles=3,latest_candle_matches_stored=True)
+    result=run(path,frame,quality)
+    assert result["data"]["fresh"] and result["data"]["quality_ready"]
+    assert result["data"]["prior_revisions"]==3
+    assert result["status"]=="RESEARCH"
+    assert not d.operational_alerts(result,False)
+    quality[1].update(ready_for_research=False,quality_gate_reason="latest_candle_conflict",
+                      latest_candle_matches_stored=False)
+    result=run(path,frame,quality)
+    assert result["data"]["fresh"] and not result["data"]["quality_ready"]
+    assert result["status"]=="WAIT"
+    assert "conflicts" in result["reason"]
+    assert all(task["probability"] is None for task in result["tasks"].values())
+    assert any("conflicts" in message for message in d.operational_alerts(result,False))

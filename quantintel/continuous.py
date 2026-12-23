@@ -14,11 +14,12 @@ from quantintel.collect import poll_once
 from quantintel.twelve_data import (
     SYMBOLS, STEP, UTC, Batch, Candle, ProviderError, QuotaExceeded, MinuteQuotaExceeded,
     TwelveDataClient, aggregate_candles, floor_time, gap_ranges, market_open, next_utc_day,
-    parse_time, quality_report, utc_now, TIMEFRAMES,
+    parse_time, quality_report, utc_now, TIMEFRAMES, PRICE_COLUMNS,
 )
 from quantintel.twelve_store import PostgresBudget, PostgresStore, UPSERT
 
 LOG = logging.getLogger(__name__)
+QUALITY_POLICY = "immutable-latest-v2"
 MAX_WINDOWS_PER_DAY = 12
 RETRY_RESERVE = 32
 RECOVERY_OFFSET = timedelta(seconds=150)
@@ -73,15 +74,20 @@ class ContinuousStore(PostgresStore):
             raise ValueError("Continuous store does not modify backfill checkpoints")
         symbol_key = symbol.replace("/", "")
         rows = [c for c in batch.candles if c.timestamp >= self.cutoff]
-        report = dict(report)
-        inserted, conflicts = 0, 0
+        # The quality row is the append-only audit record for this observation.
+        # Preserve the caller's report until the entire transaction commits.
+        assessed = dict(report)
+        inserted = 0
+        existing = {}
         with psycopg.connect(self.dsn) as conn, conn.cursor() as cur:
             cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("twelvedata:"+symbol_key,))
             if rows:
                 cur.executemany(INSERT_ONLY, [(symbol_key,5,c.timestamp,c.open,c.high,c.low,c.close) for c in rows])
                 inserted = cur.rowcount
-                begin = floor_time(min(c.timestamp for c in rows),240)
-                end = floor_time(max(c.timestamp for c in rows),240)+timedelta(hours=4)
+            if batch.candles:
+                # Read protected history too, solely to diagnose reobservations.
+                begin = floor_time(min(c.timestamp for c in batch.candles),240)
+                end = floor_time(max(c.timestamp for c in batch.candles),240)+timedelta(hours=4)
                 cur.execute("""
                     SELECT candle_time,open,high,low,close FROM candles
                     WHERE source='twelvedata' AND symbol=%s AND timeframe_minutes=5
@@ -89,17 +95,65 @@ class ContinuousStore(PostgresStore):
                 """,(symbol_key,begin,end))
                 base = [Candle(*record) for record in cur.fetchall()]
                 existing = {c.timestamp:c for c in base}
-                conflicts = sum(existing.get(c.timestamp) != c for c in rows)
-                for minutes in TIMEFRAMES:
-                    derived = [c for c in aggregate_candles(base,minutes) if c.timestamp >= self.cutoff]
-                    cur.executemany(UPSERT,[(symbol_key,minutes,c.timestamp,c.open,c.high,c.low,c.close) for c in derived])
-            report.update(inserted_rows=inserted, conflicting_existing_candles=conflicts)
-            if kind=="live" and (conflicts or not rows):
-                report["ready_for_research"] = False
+                if rows:
+                    affected = floor_time(min(c.timestamp for c in rows),240)
+                    for minutes in TIMEFRAMES:
+                        derived = [c for c in aggregate_candles(base,minutes)
+                                   if c.timestamp >= max(affected,self.cutoff)]
+                        cur.executemany(UPSERT,[(symbol_key,minutes,c.timestamp,c.open,c.high,c.low,c.close) for c in derived])
+            latest = max(batch.candles, key=lambda c:c.timestamp, default=None)
+            revisions = []
+            for candle in sorted(batch.candles, key=lambda c:c.timestamp):
+                original = existing.get(candle.timestamp)
+                if original is None or original == candle:
+                    continue
+                revisions.append({
+                    "candle_time": candle.timestamp.isoformat(),
+                    "scope": "latest" if candle.timestamp == latest.timestamp else "prior",
+                    "before_cutoff": candle.timestamp < self.cutoff,
+                    "stored": {k:getattr(original,k) for k in PRICE_COLUMNS},
+                    "returned": {k:getattr(candle,k) for k in PRICE_COLUMNS},
+                    "changed_fields": [k for k in PRICE_COLUMNS if getattr(original,k)!=getattr(candle,k)],
+                })
+            matches = existing.get(latest.timestamp)==latest if latest is not None else None
+            assessed.update(
+                quality_policy=QUALITY_POLICY, inserted_rows=inserted,
+                conflicting_existing_candles=len(revisions),
+                prior_conflicting_existing_candles=sum(r["scope"]=="prior" for r in revisions),
+                pre_cutoff_conflicting_existing_candles=sum(r["before_cutoff"] for r in revisions),
+                latest_candle_matches_stored=matches, candle_revisions=revisions,
+            )
+            if kind=="live":
+                assessed["provider_ready_for_research"] = report.get("ready_for_research") is True
+                if report.get("error"):
+                    reason = "provider_error"
+                elif latest is None:
+                    reason = "no_completed_candle"
+                elif latest.timestamp < self.cutoff:
+                    reason = "before_cutoff"
+                elif matches is not True:
+                    reason = "latest_candle_conflict"
+                elif report.get("missing_open_session_slots") != 0:
+                    reason = "missing_slots"
+                elif report.get("outside_session") != 0:
+                    reason = "outside_session"
+                elif report.get("fresh") is not True:
+                    reason = "stale"
+                elif (report.get("ready_for_research") is not True
+                      or report.get("last") != latest.timestamp.isoformat()):
+                    reason = "provider_quality_failed"
+                else:
+                    reason = "prior_revisions_preserved" if revisions else "consistent"
+                assessed.update(quality_gate_reason=reason,
+                                ready_for_research=reason in ("consistent","prior_revisions_preserved"))
             cur.execute("INSERT INTO twelve_data_quality(symbol,kind,report) VALUES (%s,%s,%s)",
-                        (symbol,kind,Jsonb(report)))
-        if conflicts:
-            LOG.warning("%s: %s existing candles differed; kept original observations",symbol,conflicts)
+                        (symbol,kind,Jsonb(assessed)))
+        # poll_once logs this same dictionary after save returns. Publishing
+        # the final assessment here prevents a misleading pre-save ready=true.
+        report.update(assessed)
+        if revisions:
+            LOG.warning("%s: %s existing candles differed; originals preserved (latest matches=%s, gate=%s)",
+                        symbol,len(revisions),matches,assessed.get("quality_gate_reason","historical"))
         return inserted
 
     def claim_recovery(self, symbol, end, now):
@@ -226,7 +280,7 @@ def main():
                                  ("continuous:"+args.symbol,)).fetchone()[0]:
                 raise ValueError("Continuous collector already running")
             lease.execute("SELECT 1 FROM range_recovery_attempts LIMIT 1")
-            LOG.info("Continuous %s collection; insert-only after %s",args.symbol,cutoff)
+            LOG.info("Continuous %s collection; insert-only after %s; quality policy=%s",args.symbol,cutoff,QUALITY_POLICY)
             run_loop(live,repair,store,args.symbol,lease)
     except KeyboardInterrupt:
         pass

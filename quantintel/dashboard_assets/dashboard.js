@@ -110,19 +110,26 @@ function updateStatus() {
   const s = state || {}, data = s.data || {}, market = s.market || {};
   const {current,age,serverNow} = viewState();
   const research = current && Object.values(s.tasks || {}).some(x => x.probability != null);
-  pill("connection", connected ? (current ? "Fresh feed" : "Feed waiting") : "Disconnected", connected ? (current ? "good" : "warn") : "bad");
   put("state",research ? "RESEARCH" : "WAIT");
   $("state").style.color = research ? "#53d7bf" : "#efbc78";
   put("state-note", !connected ? "Dashboard connection unavailable" : (research ? "Current eligible research event" : (s.status === "RESEARCH" && !current ? "Current decision window expired" : s.reason || "Waiting for snapshot")));
   put("updated",s.as_of ? "Snapshot "+timeOnly(s.as_of) : "Waiting for snapshot");
   put("age",Number.isFinite(age) ? Math.max(0,Math.round(age))+" s" : dash);
-  const candleCurrent = connected && data.fresh && Number.isFinite(age) && age >= 0 && age <= 120 &&
+  const candleCurrent = connected && performance.now()-received <= 20000 && data.fresh && Number.isFinite(age) && age >= 0 && age <= 120 &&
     Date.parse(data.latest_close) === Math.floor(serverNow/300000)*300000;
   put("fresh", candleCurrent ? "Yes" : "No");
+  pill("connection", connected ? (candleCurrent ? "Fresh feed" : "Feed waiting") : "Disconnected", connected ? (candleCurrent ? "good" : "warn") : "bad");
   // Keep the last market observation labeled by its timestamp, even if stale.
   put("regime",pretty(market.regime));
   put("regime-note",market.ready ? (market.sampled ? "Latest bar sampled" : market.eligible ? "Cooldown / eligibility wait" : "Not a consolidation event") : "Waiting for feature history");
-  put("quality",connected && data.quality_ready && current ? "Ready" : "Not ready");
+  put("quality", candleCurrent ? (data.quality_ready ? "Ready" : "Not ready") : "Waiting");
+  put("quality-time",timeOnly(data.quality_observed));
+  put("latest-consistency",data.latest_candle_matches_stored==null ? dash : data.latest_candle_matches_stored ? "Matches stored" : "Conflict");
+  put("prior-revisions",data.prior_revisions ?? dash);
+  const gate = data.quality_gate_reason;
+  put("quality-reason",gate==="prior_revisions_preserved" ? "Older revisions logged; original candles preserved." :
+    gate==="consistent" ? "Batch matches immutable observations." :
+    gate ? pretty(gate) : "No revision-aware report yet.");
   put("session",data.market_open===undefined ? dash : data.market_open ? "Open" : "Closed");
   const key = [s.as_of, s.served_at, current, connected].join("|");
   if (key !== modelRenderKey) { modelRenderKey = key; renderModels(); }

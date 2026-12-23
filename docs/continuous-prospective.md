@@ -107,8 +107,10 @@ The opt-in continuous collector:
   windows and errors rather than hiding them. Holidays may remain missing;
 - inserts absent five-minute candles only, never overwrites an existing
   completed candle, and never writes base candles before the explicit
-  development cutoff. Existing conflicting candles remain untouched and
-  mismatching live batches fail the collector quality gate;
+  development cutoff. Existing conflicting candles remain untouched.
+  Phase 7.7 originally blocked any conflict; Phase 7.7.1 separately audits
+  earlier revisions and blocks a newest-candle conflict. See the
+  [revision management guide](revision-management.md) for the versioned policy;
 - re-aggregates complete higher-timeframe bars affected by inserted data
   only at or after cutoff.
 

@@ -140,6 +140,7 @@ def data_state(candles, quality, as_of):
     fresh = bool(latest is not None and latest == as_of.floor("5min") and 0 <= age <= MAX_AGE.total_seconds())
     quality_ok = False
     observed = None
+    report = {}
     if quality:
         observed, report = quality
         observed = utc(observed)
@@ -151,7 +152,31 @@ def data_state(candles, quality, as_of):
     session = bool(market_open(as_of))
     return {"latest_close": stamp(latest) if latest is not None else None, "age_seconds": age,
             "fresh": fresh, "quality_ready": quality_ok, "quality_observed": stamp(observed) if observed is not None else None,
-            "market_open": session, "ready": fresh and quality_ok and session}
+            "market_open": session, "ready": fresh and quality_ok and session,
+            "quality_policy": report.get("quality_policy"),
+            "quality_gate_reason": report.get("quality_gate_reason"),
+            "prior_revisions": report.get("prior_conflicting_existing_candles"),
+            "latest_candle_matches_stored": report.get("latest_candle_matches_stored")}
+
+
+QUALITY_REASONS = {
+    "provider_error": "Provider request failed",
+    "no_completed_candle": "No completed candle returned",
+    "before_cutoff": "Latest candle predates the recovery cutoff",
+    "latest_candle_conflict": "Latest completed candle conflicts with stored observation",
+    "missing_slots": "Provider batch has missing open-session slots",
+    "outside_session": "Provider batch contained outside-session candles",
+    "stale": "Provider candle is stale",
+    "provider_quality_failed": "Provider batch quality or last-candle check failed",
+}
+
+
+def wait_reason(data):
+    if not data.get("market_open"):
+        return "Market closed"
+    if not data.get("fresh"):
+        return "Waiting for the next fresh completed candle"
+    return QUALITY_REASONS.get(data.get("quality_gate_reason"), "Waiting for current live quality confirmation")
 
 
 def finite(value):
@@ -218,7 +243,7 @@ def task_status(task, lock, folder, candles, sampled, row, data, as_of):
     if not start <= as_of < end:
         out["reason"] = "Outside locked forward interval"
     elif not data["ready"]:
-        out["reason"] = "Market closed, stale data or live quality gate failed"
+        out["reason"] = wait_reason(data)
     elif row is None:
         out["reason"] = "No current consolidation event after the 60-minute cooldown"
     elif row.decision_at != as_of.floor("5min") or row.decision_at+pd.Timedelta(minutes=MAX_HORIZON) >= end:
@@ -324,7 +349,7 @@ def snapshot(symbol, directory=None, clock=now_utc, reader=read_database, featur
     if any(t["status"] == "RESEARCH" for t in result["tasks"].values()):
         result.update(status="RESEARCH", reason="Independent current event estimates; not a trading signal")
     elif not data["ready"]:
-        result["reason"] = "Market closed, stale data or live quality gate failed"
+        result["reason"] = wait_reason(data)
     # Check the actual publication time, not just the pre-query clock.
     return expire(result, utc(clock()))
 
@@ -382,7 +407,7 @@ def operational_alerts(result, record_enabled):
     if data.get("market_open") and (data.get("age_seconds") is None or data["age_seconds"]>360):
         alerts.append("Market feed overdue by more than one five-minute slot; inspect collector")
     if data.get("fresh") and not data.get("quality_ready"):
-        alerts.append("Current collector quality gate failed")
+        alerts.append("Current collector quality gate: "+wait_reason(data))
     if budget.get("blocked"):
         alerts.append("Provider quota blocked; await UTC reset")
     elif budget.get("daily_limit") and budget.get("daily_used",0)>=budget["daily_limit"]-32:

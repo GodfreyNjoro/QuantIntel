@@ -262,17 +262,139 @@ def test_continuous_insert_only_and_recovery_retry(dsn):
     store=ContinuousStore(dsn,START+STEP)
     changed=[Candle(START,1.5,1.52,1.49,1.51),Candle(START+STEP,1.5,1.52,1.49,1.51),
              Candle(START+3*STEP,1.4,1.42,1.39,1.41)]
-    assert store.save("USD/CAD",Batch(changed),"live",{"ready_for_research":True})==1
+    # An older revision never cures missing current history.
+    from quantintel.twelve_data import quality_report
+    q = quality_report(Batch(changed), now=START+4*STEP+timedelta(seconds=15))
+    q["ready_for_research"] = False
+    assert store.save("USD/CAD",Batch(changed),"live",q)==1
     with psycopg.connect(dsn) as conn:
         assert conn.execute("SELECT close FROM candles WHERE timeframe_minutes=5 ORDER BY candle_time").fetchall()==[(1.41,)]*3
         q=conn.execute("SELECT report FROM twelve_data_quality WHERE kind='live'").fetchone()[0]
-        assert q["conflicting_existing_candles"]==1 and q["ready_for_research"] is False
+        assert q["conflicting_existing_candles"]==2 and q["ready_for_research"] is False
+        assert q["pre_cutoff_conflicting_existing_candles"]==1
+        assert q["quality_gate_reason"]=="missing_slots"
     now=START+timedelta(hours=4)
     claim=store.claim_recovery("USD/CAD",START+4*STEP,now)
     assert claim[1:]==(START+2*STEP,START+3*STEP)
     store.finish_recovery(claim[0],"partial",0,now)
     assert store.claim_recovery("USD/CAD",START+4*STEP,now+STEP) is None
     assert store.claim_recovery("USD/CAD",START+4*STEP,now+timedelta(days=1)) is not None
+
+
+def test_revision_aware_quality_persists_and_logs_identical_decisions(dsn, caplog):
+    import json
+    import logging
+    from types import SimpleNamespace
+    from quantintel.collect import poll_once
+    from quantintel.continuous import ContinuousStore, QUALITY_POLICY
+
+    old = PostgresStore(dsn)
+    original = [Candle(START+i*STEP,1.4,1.42,1.39,1.41) for i in range(4)]
+    old.save("USD/CAD",Batch(original[:3]),"historical",{})
+    store = ContinuousStore(dsn,START+STEP)
+    now = START+4*STEP+timedelta(seconds=15)
+    changed = Candle(START+STEP,1.4,1.425,1.39,1.415)
+    frozen_changed = Candle(START,1.4,1.43,1.39,1.415)
+    batch = Batch([frozen_changed,changed,*original[2:]])
+    client = SimpleNamespace(fetch=lambda _:batch, clock=lambda:now)
+
+    def latest_report():
+        with psycopg.connect(dsn) as conn:
+            return conn.execute("SELECT report FROM twelve_data_quality WHERE kind='live' ORDER BY id DESC LIMIT 1").fetchone()[0]
+
+    with caplog.at_level(logging.INFO):
+        poll_once(client,store,["USD/CAD"],now)
+    q = latest_report()
+    assert q["fresh"] and q["ready_for_research"]
+    assert q["quality_policy"] == QUALITY_POLICY
+    assert q["quality_gate_reason"] == "prior_revisions_preserved"
+    assert q["latest_candle_matches_stored"] is True
+    assert q["conflicting_existing_candles"] == q["prior_conflicting_existing_candles"] == 2
+    assert q["pre_cutoff_conflicting_existing_candles"] == 1
+    detail = q["candle_revisions"][1]
+    assert detail["candle_time"] == changed.timestamp.isoformat()
+    assert detail["stored"]["close"] == 1.41 and detail["returned"]["close"] == 1.415
+    assert detail["changed_fields"] == ["high","close"] and detail["scope"] == "prior"
+    log = next(r.getMessage() for r in caplog.records if r.name=="quantintel.collect" and r.levelno==logging.INFO)
+    assert json.loads(log.split(": ",1)[1]) == q
+
+    # A conflict at the latest completed timestamp remains blocking even
+    # when every other structural check is good.
+    batch.candles[-1] = Candle(original[-1].timestamp,1.4,1.42,1.39,1.416)
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        poll_once(client,store,["USD/CAD"],now)
+    blocked = latest_report()
+    assert blocked["fresh"] is True and blocked["ready_for_research"] is False
+    assert blocked["latest_candle_matches_stored"] is False
+    assert blocked["quality_gate_reason"] == "latest_candle_conflict"
+    assert blocked["candle_revisions"][-1]["scope"] == "latest"
+    log = next(r.getMessage() for r in caplog.records if r.name=="quantintel.collect" and r.levelno==logging.INFO)
+    assert json.loads(log.split(": ",1)[1]) == blocked
+    with psycopg.connect(dsn) as conn:
+        values = conn.execute("SELECT candle_time,open,high,low,close FROM candles WHERE timeframe_minutes=5 ORDER BY candle_time").fetchall()
+        assert [Candle(*v) for v in values] == original
+        # No retroactive edits to prior reports or re-aggregations of the
+        # protected 15-minute candle spanning the pre-cutoff boundary.
+        assert conn.execute("SELECT report FROM twelve_data_quality WHERE kind='live' ORDER BY id LIMIT 1").fetchone()[0] == q
+        assert conn.execute("SELECT high FROM candles WHERE timeframe_minutes=15 AND candle_time=%s",(START,)).fetchone()==(1.42,)
+
+
+@pytest.mark.parametrize("mode,reason",[
+    ("stale","stale"),("outside","outside_session"),("missing","missing_slots"),
+    ("provider_error","provider_error"),("empty","no_completed_candle"),("pre_cutoff","before_cutoff"),
+])
+def test_revision_policy_does_not_override_other_quality_failures(dsn,mode,reason):
+    from quantintel.continuous import ContinuousStore
+    from quantintel.twelve_data import quality_report
+    old = [Candle(START+i*STEP,1.4,1.42,1.39,1.41) for i in range(4)]
+    PostgresStore(dsn).save("USD/CAD",Batch(old),"historical",{})
+    changed = Candle(START+STEP,1.4,1.43,1.39,1.41)
+    batch = Batch([old[0],changed,*old[2:]])
+    now = START+4*STEP+timedelta(seconds=15)
+    if mode=="stale":
+        now += timedelta(minutes=5)
+    elif mode=="outside":
+        batch.outside_session = 1
+    elif mode=="missing":
+        batch.candles.pop(2)
+    elif mode in ("empty","provider_error"):
+        batch.candles.clear()
+    elif mode=="pre_cutoff":
+        batch.candles = [old[0]]
+        now = START+STEP+timedelta(seconds=15)
+    report = quality_report(batch,now=now)
+    report["ready_for_research"] = bool(report["fresh"] and not report["missing_open_session_slots"] and not report["outside_session"] and batch.candles)
+    if mode=="provider_error":
+        report["error"] = "Provider rejected request"
+    ContinuousStore(dsn,START+STEP).save("USD/CAD",batch,"live",report)
+    assert report["ready_for_research"] is False
+    assert report["quality_gate_reason"] == reason
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT report FROM twelve_data_quality WHERE kind='live'").fetchone()[0] == report
+
+
+def test_revision_quality_transaction_rolls_back_and_consistent_poll_passes(dsn):
+    from quantintel.continuous import ContinuousStore
+    from quantintel.twelve_data import quality_report
+    store=ContinuousStore(dsn,START)
+    batch=Batch([Candle(START,1.4,1.42,1.39,1.41)])
+    report=quality_report(batch,now=START+STEP+timedelta(seconds=15))
+    report["ready_for_research"]=True
+    original=dict(report)
+    with psycopg.connect(dsn) as conn:
+        conn.execute("ALTER TABLE twelve_data_quality ADD CONSTRAINT fail_test CHECK (report->>'quality_policy' IS DISTINCT FROM 'immutable-latest-v2')")
+    with pytest.raises(psycopg.errors.CheckViolation):
+        store.save("USD/CAD",batch,"live",report)
+    assert report==original
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT count(*) FROM candles").fetchone()==(0,)
+        assert conn.execute("SELECT count(*) FROM twelve_data_quality").fetchone()==(0,)
+        conn.execute("ALTER TABLE twelve_data_quality DROP CONSTRAINT fail_test")
+    assert store.save("USD/CAD",batch,"live",report)==1
+    assert report["ready_for_research"] is True
+    assert report["quality_gate_reason"]=="consistent"
+    assert report["candle_revisions"]==[]
 
 
 def test_prospective_publication_idempotence_and_maturity(dsn,monkeypatch,tmp_path):
@@ -292,12 +414,23 @@ def test_prospective_publication_idempotence_and_maturity(dsn,monkeypatch,tmp_pa
     monkeypatch.setattr(d,"lock_specs",lambda *_:(locks,{}))
     monkeypatch.setattr(p,"database_now",lambda _:NOW.to_pydatetime())
     initial=Candle((DECISION-STEP).to_pydatetime(),1.4,1.41,1.39,1.4)
-    PostgresStore(dsn).save("USD/CAD",Batch([initial]),"live",{"fresh":True,"ready_for_research":True})
+    from quantintel.continuous import ContinuousStore
+    from quantintel.twelve_data import quality_report
+    batch=Batch([initial])
+    report=quality_report(batch,now=NOW.to_pydatetime())
+    report["ready_for_research"]=True
+    ContinuousStore(dsn,initial.timestamp).save("USD/CAD",batch,"live",report)
+    assert report["ready_for_research"] is True
     with psycopg.connect(dsn) as conn:
         conn.execute("UPDATE twelve_data_quality SET observed_at=%s",(NOW.to_pydatetime(),))
     assert p.record_snapshot(dsn,s)["inserted"]==2
     assert p.record_snapshot(dsn,s)["inserted"]==0
     assert p.summary(dsn,"original","USD/CAD")["published"]==2
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("""SELECT q.report->>'quality_policy',count(*)
+            FROM range_prospective_forecasts f JOIN twelve_data_quality q
+            ON q.symbol=f.symbol AND q.kind='live' AND q.observed_at=f.quality_observed_at
+            GROUP BY 1""").fetchall()==[("immutable-latest-v2",2)]
     with pytest.raises(ValueError,match="not mature"):p.settle(dsn,run,"USD/CAD")
     s["input_sha256"]="f"*64
     assert not p.record_snapshot(dsn,s)["accepted"]

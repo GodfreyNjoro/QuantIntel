@@ -18,7 +18,7 @@
       <a href="#ledger" class="nav-link"><span class="nav-dot"></span> Forecast history</a>
       <a href="#health" class="nav-link"><span class="nav-dot"></span> Data health</a>
     </nav>
-    <div class="sidebar-bottom"><div class="source-mark"><span class="live-dot"></span> Twelve Data</div><span>PostgreSQL · 5-minute OHLC</span><span class="version">Phase 7.7 · Research only</span></div>
+    <div class="sidebar-bottom"><div class="source-mark"><span class="live-dot"></span> Twelve Data</div><span>PostgreSQL · 5-minute OHLC</span><span class="version">Phase 7.7.1 · Research only</span></div>
   </aside>
   <main id="overview">
     <header class="topbar">
@@ -80,7 +80,11 @@
       <div class="section-heading"><div><h2>Data health</h2><p>Collector quality and shared PostgreSQL credit ledger</p></div></div>
       <div class="notice" id="operational-alerts" role="status">Waiting for data health snapshot.</div>
       <div class="health-grid">
-        <article class="panel"><h3>Market feed</h3><div class="detail"><span>Latest close age</span><strong id="age">—</strong></div><div class="detail"><span>Conventional FX session</span><strong id="session">—</strong></div><div class="detail"><span>Collector quality ready</span><strong id="quality">—</strong></div><div class="detail"><span>Current candle fresh</span><strong id="fresh">—</strong></div></article>
+        <article class="panel"><h3>Market feed</h3><div class="detail"><span>Latest close age</span><strong id="age">—</strong></div><div class="detail"><span>Conventional FX session</span><strong id="session">—</strong></div><div class="detail"><span>Collector quality ready</span><strong id="quality">—</strong></div><div class="detail"><span>Current candle fresh</span><strong id="fresh">—</strong></div>
+          <div class="line"></div><div class="detail"><span>Last live quality check</span><strong id="quality-time">—</strong></div>
+          <div class="detail"><span>Latest candle consistency</span><strong id="latest-consistency">—</strong></div>
+          <div class="detail"><span>Older revisions (last check)</span><strong id="prior-revisions">—</strong></div>
+          <p class="helper" id="quality-reason">Waiting for quality report.</p></article>
         <article class="panel"><h3>Daily requests</h3><div class="health-number" id="daily">—</div><progress id="daily-bar" value="0" max="800"></progress><div class="detail"><span>UTC reset</span><strong id="reset">—</strong></div><div class="detail"><span>Budget status</span><strong id="blocked">—</strong></div></article>
         <article class="panel"><h3>Rolling 60-second requests</h3><div class="health-number" id="minute">—</div><progress id="minute-bar" value="0" max="8"></progress><div class="detail"><span>Provider cooldown</span><strong id="rate-cooldown">—</strong></div><p class="helper">Local attempt counts only. External API usage is not visible.</p></article>
       </div>

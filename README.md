@@ -74,6 +74,10 @@ The [dashboard guide](docs/market-dashboard.md) introduces a local, read-only ma
 
 The [continuous collection guide](docs/continuous-prospective.md) introduces an opt-in single-pair 24-hour collector, bounded quota-aware insert-only gap recovery, timestamped independent forecast publication and post-end outcome tracking. The dashboard shows publication history, recovery progress and operational alerts. The original Phase 7.5 locks and formal evaluation are unchanged; the new ledger is separate and never replays missed live forecasts.
 
+## Phase 7.7.1 — Revision-aware data quality
+
+The [revision management guide](docs/revision-management.md) documents immutable candle revision audits, a versioned live quality policy, accurate collector logging and separate dashboard freshness and consistency indicators. The policy allows earlier candle revisions to be logged without overwriting observations or disabling an otherwise valid current candle. A newest-candle conflict still blocks forecasts. No new database migration, additional data feed, API credits or model retraining are required.
+
 ## Phase 8 — Live research predictions
 
 The [Phase 8 guide](docs/live-predictions.md) describes the optional read-only-artifact prediction service, explicit approved-model registration, scheduled WAIT/forecast cycles and exact-expiry outcome tracking without additional API credits. The service is inactive until enabled and will abstain without an eligible trained bundle.
