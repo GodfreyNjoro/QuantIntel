@@ -62,6 +62,10 @@ The [adaptive research guide](docs/adaptive-research.md) covers causal volatilit
 
 The [event research guide](docs/event-research.md) provides monthly Twelve Data feed diagnostics, causal non-overlapping consolidation events, close-confirmed range persistence and breakout-direction modeling, and an independent prospective evaluation protocol. These event targets are separate from fixed-expiry settlement labels and event artifacts cannot be registered in the live engine.
 
+## Phase 7.5 — Independent range intelligence
+
+The [range intelligence guide](docs/range-intelligence.md) describes dedicated binary research models for recorded OHLC range persistence, close-confirmed breakout occurrence, and conditional breakout direction. Each task is independently calibrated, benchmarked, screened and prospectively locked; probabilities must not be interpreted as a combined trading signal or live fixed-expiry prediction.
+
 ## Phase 8 — Live research predictions
 
 The [Phase 8 guide](docs/live-predictions.md) describes the optional read-only-artifact prediction service, explicit approved-model registration, scheduled WAIT/forecast cycles and exact-expiry outcome tracking without additional API credits. The service is inactive until enabled and will abstain without an eligible trained bundle.
