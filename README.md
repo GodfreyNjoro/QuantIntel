@@ -40,7 +40,7 @@ The fixed-expiry research feed uses Twelve Data exclusively. Follow the [collect
 
 ## Fixed-expiry prediction research
 
-See the [Phase 5 training and scoring guide](docs/ftt-prediction.md). Install optional ML dependencies with `python -m pip install -r requirements-ml.txt`. The command-line engine fits models and produces research-only probabilities from the stored feed; real-market training and performance validation are still pending.
+See the [Phase 5 training and scoring guide](docs/ftt-prediction.md). Install optional ML dependencies with `python -m pip install -r requirements-ml.txt`. The command-line engine fits models and produces research-only probabilities from the stored feed; real-market training and performance validation must be performed against the operator’s database.
 
 ## Walk-forward evaluation
 
@@ -53,6 +53,10 @@ Use the [Phase 7 guide](docs/phase7-history.md) for quota planning, a pilot back
 ## Phase 7.1 — Rate-limit management
 
 Follow the [upgrade and recovery guide](docs/rate-limits.md) for the additive PostgreSQL migration, unified rolling limits, live priority, provider minute cooldowns, checkpoint resumption and bounded gap repair. Existing daily blocks are preserved.
+
+## Phase 7.3 — Adaptive regime-aware research
+
+The [adaptive research guide](docs/adaptive-research.md) covers causal volatility and range features, rolling and regime-specific model comparisons, stronger benchmarks, fold stability gates and a frozen prospective evaluation. Run `python -m quantintel.adaptive develop` with an explicit previously examined development cutoff. No adaptive artifact is eligible for live registration; market prices still come only from the existing Twelve Data database.
 
 ## Phase 8 — Live research predictions
 
@@ -71,5 +75,5 @@ See [integration notes](docs/integrations.md) for Olymp Trade and TikTok access 
 
 ## Limitations
 
-The current release is a data foundation, not a validated trading strategy. The live feed collector and research model pipeline are implemented. Actual credentialed operation, real-data model fitting, platform price alignment, and real-market performance evaluation are pending. No real-money orders are supported.
+The current release is a data foundation, not a validated trading strategy. The live feed collector and research model pipeline are implemented. Credentialed operation and real-data fitting take place in the operator’s environment; successful fitting alone does not establish a predictive advantage or verified platform price alignment. No real-money orders are supported.
 
