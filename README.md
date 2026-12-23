@@ -58,6 +58,10 @@ Follow the [upgrade and recovery guide](docs/rate-limits.md) for the additive Po
 
 The [adaptive research guide](docs/adaptive-research.md) covers causal volatility and range features, rolling and regime-specific model comparisons, stronger benchmarks, fold stability gates and a frozen prospective evaluation. Run `python -m quantintel.adaptive develop` with an explicit previously examined development cutoff. No adaptive artifact is eligible for live registration; market prices still come only from the existing Twelve Data database.
 
+## Phase 7.4 — Historical feed integrity and event research
+
+The [event research guide](docs/event-research.md) provides monthly Twelve Data feed diagnostics, causal non-overlapping consolidation events, close-confirmed range persistence and breakout-direction modeling, and an independent prospective evaluation protocol. These event targets are separate from fixed-expiry settlement labels and event artifacts cannot be registered in the live engine.
+
 ## Phase 8 — Live research predictions
 
 The [Phase 8 guide](docs/live-predictions.md) describes the optional read-only-artifact prediction service, explicit approved-model registration, scheduled WAIT/forecast cycles and exact-expiry outcome tracking without additional API credits. The service is inactive until enabled and will abstain without an eligible trained bundle.
