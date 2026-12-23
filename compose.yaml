@@ -49,5 +49,26 @@ services:
       db:
         condition: service_healthy
     restart: unless-stopped
+  dashboard:
+    profiles: ["dashboard"]
+    build:
+      context: .
+      dockerfile: Dockerfile.ml
+    entrypoint: ["python", "-m", "quantintel.dashboard"]
+    command: ["--bind", "0.0.0.0"]
+    environment:
+      DATABASE_URL: "host=db port=5432 dbname=quantintel user=quantintel"
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      QUANTINTEL_RANGE_RUN: ${QUANTINTEL_RANGE_RUN:-}
+      TWELVE_DATA_DAILY_LIMIT: ${TWELVE_DATA_DAILY_LIMIT:-800}
+      TWELVE_DATA_MINUTE_LIMIT: ${TWELVE_DATA_MINUTE_LIMIT:-8}
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - ./artifacts:/app/artifacts:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
 volumes:
   postgres_data:

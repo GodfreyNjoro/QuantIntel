@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>QuantIntel | Market intelligence</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-icon"><span></span><span></span><span></span></span><div>Quant<span class="accent">Intel</span><small>Market intelligence</small></div></div>
+    <nav aria-label="Dashboard navigation">
+      <a href="#overview" class="nav-link active"><span class="nav-dot"></span> Market overview</a>
+      <a href="#models" class="nav-link"><span class="nav-dot"></span> Research models</a>
+      <a href="#forward" class="nav-link"><span class="nav-dot"></span> Forward validation</a>
+      <a href="#health" class="nav-link"><span class="nav-dot"></span> Data health</a>
+    </nav>
+    <div class="sidebar-bottom"><div class="source-mark"><span class="live-dot"></span> Twelve Data</div><span>PostgreSQL · 5-minute OHLC</span><span class="version">Phase 7.6 · Research only</span></div>
+  </aside>
+  <main id="overview">
+    <header class="topbar">
+      <div><div class="eyebrow">MARKET MONITOR</div><h1>Market overview</h1></div>
+      <div class="top-right"><span id="connection" class="pill neutral">Connecting</span><span id="updated" class="muted small">Waiting for snapshot</span><button id="refresh" class="button" type="button">Refresh</button></div>
+    </header>
+    <section class="summary-grid" aria-label="Market highlights">
+      <article class="panel metric"><span class="muted">Currency pair</span><div class="value" id="pair">—</div><span class="small muted">Five-minute candles</span></article>
+      <article class="panel metric"><span class="muted">Last completed close</span><div class="value" id="price">—</div><span class="small muted" id="price-time">No candle received</span></article>
+      <article class="panel metric"><span class="muted">Market regime</span><div class="value regime" id="regime">—</div><span class="small muted" id="regime-note">Waiting for feature history</span></article>
+      <article class="panel metric"><span class="muted">Research status</span><div class="value" id="state">WAIT</div><span class="small muted" id="state-note">Waiting for data</span></article>
+    </section>
+    <div class="market-grid">
+      <section class="panel chart-panel">
+        <div class="panel-head"><div><h2>Price action</h2><p id="chart-note">Completed candles · UTC</p></div><div class="segmented" aria-label="Number of candles"><button type="button" data-bars="40">40</button><button type="button" data-bars="80">80</button><button type="button" data-bars="120" class="selected" aria-pressed="true">120</button></div></div>
+        <div class="chart-key"><span><i class="green-square"></i> Up candle</span><span><i class="red-square"></i> Down candle</span><span><i class="range-square"></i> Rolling range</span></div>
+        <div class="canvas-wrap"><canvas id="candles" role="img" aria-label="Candlestick chart of completed Twelve Data prices"></canvas><div class="chart-empty" id="chart-empty">Waiting for market data</div></div>
+        <div id="ohlc" class="ohlc" aria-live="polite">O — &nbsp; H — &nbsp; L — &nbsp; C —</div>
+      </section>
+      <section class="panel range-panel">
+        <div class="panel-head"><div><h2>Range structure</h2><p>Last 24 completed candles</p></div></div>
+        <div class="range-line"><span>Resistance</span><b id="resistance">—</b></div>
+        <div class="range-track" aria-label="Current close location inside rolling range"><span id="location-marker" hidden></span></div>
+        <div class="range-line"><span>Support</span><b id="support">—</b></div>
+        <div class="line"></div>
+        <div class="detail"><span>ADX (5m)</span><strong id="adx">—</strong></div>
+        <div class="detail"><span>RSI (5m)</span><strong id="rsi">—</strong></div>
+        <div class="detail"><span>Compression ratio</span><strong id="compression">—</strong></div>
+        <div class="line"></div>
+        <div class="detail"><span>Latest sampled event</span><strong id="event-time">—</strong></div>
+        <div class="detail"><span>Cooldown ends</span><strong id="cooldown">—</strong></div>
+        <p class="helper" id="range-note">Range context is not a model forecast.</p>
+      </section>
+    </div>
+    <section id="models" class="section">
+      <div class="section-heading"><div><h2>Research models</h2><p>Independent probabilities for current eligible consolidation events</p></div><span class="pill neutral" id="run-name">No run selected</span></div>
+      <div class="model-grid" id="model-grid" aria-live="polite"></div>
+      <div class="notice" id="coherence-note">Estimates are independent, not trading signals or platform settlement probabilities. A decision must be new, fresh and eligible.</div>
+    </section>
+    <section id="forward" class="section">
+      <div class="section-heading"><div><h2>Forward validation</h2><p>Frozen schedule, data coverage and feature distribution monitoring</p></div></div>
+      <div id="forward-grid" class="forward-grid"></div>
+    </section>
+    <section id="health" class="section">
+      <div class="section-heading"><div><h2>Data health</h2><p>Collector quality and shared PostgreSQL credit ledger</p></div></div>
+      <div class="health-grid">
+        <article class="panel"><h3>Market feed</h3><div class="detail"><span>Latest close age</span><strong id="age">—</strong></div><div class="detail"><span>Conventional FX session</span><strong id="session">—</strong></div><div class="detail"><span>Collector quality ready</span><strong id="quality">—</strong></div><div class="detail"><span>Current candle fresh</span><strong id="fresh">—</strong></div></article>
+        <article class="panel"><h3>Daily requests</h3><div class="health-number" id="daily">—</div><progress id="daily-bar" value="0" max="800"></progress><div class="detail"><span>UTC reset</span><strong id="reset">—</strong></div><div class="detail"><span>Budget status</span><strong id="blocked">—</strong></div></article>
+        <article class="panel"><h3>Rolling 60-second requests</h3><div class="health-number" id="minute">—</div><progress id="minute-bar" value="0" max="8"></progress><div class="detail"><span>Provider cooldown</span><strong id="rate-cooldown">—</strong></div><p class="helper">Local attempt counts only. External API usage is not visible.</p></article>
+      </div>
+    </section>
+    <footer>QuantIntel · Research and monitoring only · No order execution or early forward scoring</footer>
+  </main>
+</body>
+</html>

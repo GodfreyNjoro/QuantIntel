@@ -66,6 +66,10 @@ The [event research guide](docs/event-research.md) provides monthly Twelve Data 
 
 The [range intelligence guide](docs/range-intelligence.md) describes dedicated binary research models for recorded OHLC range persistence, close-confirmed breakout occurrence, and conditional breakout direction. Each task is independently calibrated, benchmarked, screened and prospectively locked; probabilities must not be interpreted as a combined trading signal or live fixed-expiry prediction.
 
+## Phase 7.6 — Market intelligence dashboard
+
+The [dashboard guide](docs/market-dashboard.md) introduces a local, read-only market monitor for completed Twelve Data candles, rolling consolidation ranges, independent frozen Phase 7.5 probabilities, quota/quality status and forward-test coverage. The dashboard cannot register, retrain or evaluate a model, and only displays estimates for fresh, cooldown-eligible decision slots. The original forward locks and evaluation protocol are unchanged.
+
 ## Phase 8 — Live research predictions
 
 The [Phase 8 guide](docs/live-predictions.md) describes the optional read-only-artifact prediction service, explicit approved-model registration, scheduled WAIT/forecast cycles and exact-expiry outcome tracking without additional API credits. The service is inactive until enabled and will abstain without an eligible trained bundle.

@@ -225,3 +225,31 @@ def test_wait_cycle_has_no_forecast_and_missing_data_is_explicit(dsn):
     metrics = summary(dsn)["metrics"][0]
     assert metrics["missing_data"]==1 and metrics["accuracy"] is None
     assert metrics["hypothetical_net_units"] is None
+
+
+def test_dashboard_read_only_source_budget_and_quality(dsn, monkeypatch):
+    """Use the actual collector schema and ensure dashboard reads only its source."""
+    import pandas as pd
+    pytest.importorskip("sklearn")
+    from quantintel.dashboard import read_database
+
+    now = START+3*STEP+timedelta(seconds=30)
+    candles = [Candle(START+i*STEP,1.4,1.42,1.39,1.41) for i in range(4)]
+    store = PostgresStore(dsn)
+    store.save("USD/CAD",Batch(candles),"live",{"fresh":True,"ready_for_research":True})
+    store.save("EUR/USD",Batch(candles),"live",{})
+    with psycopg.connect(dsn) as conn:
+        conn.execute("UPDATE twelve_data_quality SET observed_at=%s",(now,))
+        conn.execute("""INSERT INTO candles VALUES ('other','USDCAD',5,%s,1,2,.5,1.5)""",(START,))
+        conn.execute("INSERT INTO twelve_data_budget VALUES (1,%s,%s,7,2,false)",(now.date(),now.replace(second=0)))
+        conn.execute("INSERT INTO twelve_data_rate_events(attempted_at) VALUES (%s),(%s)",(now,now-timedelta(seconds=65)))
+        before = conn.execute("SELECT count(*) FROM candles").fetchone()
+    monkeypatch.setenv("DATABASE_URL",dsn)
+    frame,quality,budget=read_database("USD/CAD",pd.Timestamp(START),pd.Timestamp(now))
+    assert len(frame)==3  # current unfinished candle excluded
+    assert frame.close.tolist()==[1.41]*3
+    assert quality[1]["ready_for_research"] is True
+    assert budget["daily_used"]==7 and budget["rolling_used"]==1 and not budget["blocked"]
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute("SELECT count(*) FROM candles").fetchone()==before
+        assert conn.execute("SELECT daily_used FROM twelve_data_budget").fetchone()==(7,)
